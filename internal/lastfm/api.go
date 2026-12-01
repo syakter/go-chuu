@@ -76,24 +76,24 @@ func (api *API) makeRequest(ctx context.Context, method string, params map[strin
 	}
 	defer resp.Body.Close()
 
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("HTTP error: %d", resp.StatusCode)
-	}
-
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return nil, err
 	}
 
-	// Check for API errors in the response
+	// Last.fm puts the error code and reason in the body, also on non-200 responses (e.g. 403).
 	var errorResp APIError
-	if err := json.Unmarshal(body, &errorResp); err != nil {
-		// If we can't parse as JSON, it's likely an invalid response
-		return nil, fmt.Errorf("invalid JSON response: %v", err)
+	jsonErr := json.Unmarshal(body, &errorResp)
+	if jsonErr == nil && errorResp.Code != 0 {
+		return nil, &errorResp
 	}
 
-	if errorResp.Code != 0 {
-		return nil, &errorResp
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("HTTP error: %d", resp.StatusCode)
+	}
+
+	if jsonErr != nil {
+		return nil, fmt.Errorf("invalid JSON response: %v", jsonErr)
 	}
 
 	return body, nil

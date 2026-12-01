@@ -97,6 +97,15 @@ func TestAPI_makeRequest(t *testing.T) {
 			expectedError: true,
 			errorContains: "Last.fm API error 6: User not found",
 		},
+		{
+			name:          "api error on non-200",
+			statusCode:    403,
+			response:      map[string]interface{}{"error": 33, "message": "Pro Required"},
+			method:        "test.method",
+			params:        map[string]interface{}{},
+			expectedError: true,
+			errorContains: "Last.fm API error 33: Pro Required",
+		},
 	}
 
 	for _, tt := range tests {
