@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -53,11 +54,12 @@ func run() error {
 		return fmt.Errorf("invalid configuration: %w", err)
 	}
 
-	// Setup logging
+	// Setup logging; logRing also keeps recent lines for the !logs command
+	logRing := logger.NewRing(500)
 	logger := logger.New(logger.Config{
 		Format: logger.ParseFormat(cfg.GetLogFormat()),
 		Level:  cfg.GetLogLevel(),
-		Output: os.Stdout,
+		Output: io.MultiWriter(os.Stdout, logRing),
 	})
 	slog.SetDefault(logger)
 
@@ -113,7 +115,7 @@ func run() error {
 	parser := commands.NewParser(cfg.Users)
 
 	// Create Slack handler
-	slackHandler := slack.NewHandler(cfg, lastfmClient, chartGen, parser, logger, ollamaClient)
+	slackHandler := slack.NewHandler(cfg, lastfmClient, chartGen, parser, logger, ollamaClient, logRing)
 
 	// Setup graceful shutdown
 	ctx, cancel := context.WithCancel(context.Background())

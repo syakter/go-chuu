@@ -93,6 +93,7 @@ const (
 	CommandAIRec          CommandType = "airec"
 	CommandRecap          CommandType = "recap"
 	CommandAffinity       CommandType = "affinity"
+	CommandLogs           CommandType = "logs"
 	CommandUnknown        CommandType = "unknown"
 )
 

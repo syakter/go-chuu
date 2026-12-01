@@ -3,6 +3,7 @@ package lastfm
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -66,6 +67,11 @@ func (api *API) makeRequest(ctx context.Context, method string, params map[strin
 
 	resp, err := api.client.Do(req)
 	if err != nil {
+		// The URL holds the API key; drop it so it never reaches logs or !logs.
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			urlErr.URL = api.baseURL
+		}
 		return nil, err
 	}
 	defer resp.Body.Close()

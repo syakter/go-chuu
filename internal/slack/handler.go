@@ -16,6 +16,7 @@ import (
 	"github.com/syakter/go-chuu/internal/config"
 	"github.com/syakter/go-chuu/internal/errors"
 	"github.com/syakter/go-chuu/internal/lastfm"
+	"github.com/syakter/go-chuu/internal/logger"
 	"github.com/syakter/go-chuu/internal/ollama"
 	"github.com/syakter/go-chuu/internal/profile"
 	"github.com/syakter/go-chuu/internal/types"
@@ -31,6 +32,7 @@ type Handler struct {
 	config       *config.Config
 	logger       *slog.Logger
 	ollamaClient *ollama.Client // nil when Ollama is not configured
+	logRing      *logger.Ring
 	startTime    time.Time
 }
 
@@ -42,6 +44,7 @@ func NewHandler(
 	parser *commands.Parser,
 	logger *slog.Logger,
 	ollamaClient *ollama.Client,
+	logRing *logger.Ring,
 ) *Handler {
 	api := slack.New(
 		cfg.SlackBotToken,
@@ -59,6 +62,7 @@ func NewHandler(
 		config:       cfg,
 		logger:       logger,
 		ollamaClient: ollamaClient,
+		logRing:      logRing,
 		startTime:    time.Now(),
 	}
 }
@@ -243,6 +247,9 @@ func (h *Handler) processCommand(ctx context.Context, cmd *types.Command) *types
 
 	case types.CommandRecap:
 		return h.handleRecapCommand(ctx, cmd)
+
+	case types.CommandLogs:
+		return h.handleLogsCommand(cmd)
 
 	default:
 		return &types.BotResponse{
@@ -1253,4 +1260,19 @@ func (h *Handler) postScheduledRecap(ctx context.Context) {
 	}
 
 	h.logger.Info("Scheduled recap posted successfully")
+}
+
+// handleLogsCommand returns the most recent log lines kept in memory.
+func (h *Handler) handleLogsCommand(cmd *types.Command) *types.BotResponse {
+	lines := h.logRing.Last(cmd.Limit)
+	if len(lines) == 0 {
+		return &types.BotResponse{Type: types.ResponseTypeText, Content: "No logs yet."}
+	}
+	text := strings.Join(lines, "\n")
+	// Slack truncates long messages; keep the newest part.
+	const maxLen = 3500
+	if len(text) > maxLen {
+		text = "…" + text[len(text)-maxLen:]
+	}
+	return &types.BotResponse{Type: types.ResponseTypeText, Content: "```\n" + text + "\n```"}
 }
