@@ -89,6 +89,17 @@ func (p *Parser) parseCommand(command *types.Command, message string) error {
 	case "!up", "!uptime":
 		command.Type = types.CommandUptime
 
+	case "!logs":
+		command.Type = types.CommandLogs
+		command.Limit = 20
+		if len(args) > 0 {
+			limit, err := strconv.Atoi(args[0])
+			if err != nil || limit < 1 || limit > 100 {
+				return errors.NewValidationError("invalid limit: must be a number from 1 to 100")
+			}
+			command.Limit = limit
+		}
+
 	case "!chart":
 		command.Type = types.CommandChart
 		return p.parseChartArgs(command, args)
@@ -407,6 +418,8 @@ func GetHelpText() string {
 		`<album> by <artist>: Top fans of specific album
 ` +
 		`!up: Bot uptime
+` +
+		`!logs [n]: Last [n] bot log lines (default 20, max 100)
 
 ` +
 		`Periods: 24h, 7d, 1m, 3m, 6m, 1y, overall`

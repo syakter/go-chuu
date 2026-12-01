@@ -521,3 +521,28 @@ func TestParser_splitOnLastBy(t *testing.T) {
 		})
 	}
 }
+
+func TestParseLogs(t *testing.T) {
+	p := NewParser(nil)
+	tests := []struct {
+		in      string
+		limit   int
+		wantErr bool
+	}{
+		{"!logs", 20, false},
+		{"!logs 50", 50, false},
+		{"!logs 0", 0, true},
+		{"!logs 101", 0, true},
+		{"!logs abc", 0, true},
+	}
+	for _, tt := range tests {
+		cmd, err := p.Parse(tt.in)
+		if (err != nil) != tt.wantErr {
+			t.Errorf("Parse(%q) err = %v, wantErr %v", tt.in, err, tt.wantErr)
+			continue
+		}
+		if err == nil && (cmd.Type != types.CommandLogs || cmd.Limit != tt.limit) {
+			t.Errorf("Parse(%q) = %v/%d, want logs/%d", tt.in, cmd.Type, cmd.Limit, tt.limit)
+		}
+	}
+}
