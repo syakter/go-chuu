@@ -29,6 +29,12 @@ func LoadEmbedded() (*Config, error) {
 		CacheEnabled:          getEnvBool("CACHE_ENABLED", true),
 		CacheTTL:              getEnvDuration("CACHE_TTL", "5m"),
 		RequestTimeout:        getEnvDuration("REQUEST_TIMEOUT", "30s"),
+		MusicProvider:         strings.ToLower(strings.TrimSpace(getEnv("MUSIC_PROVIDER", ProviderLastFM))),
+		ListenBrainzToken:     os.Getenv("LISTENBRAINZ_TOKEN"),
+	}
+
+	if err := config.validateProvider(); err != nil {
+		return nil, err
 	}
 
 	// Load API tokens with embedded fallback
@@ -50,11 +56,13 @@ func LoadEmbedded() (*Config, error) {
 	if config.SlackAppToken == "" {
 		return nil, fmt.Errorf("SLACK_APP_TOKEN is required (set via environment variable or embedded at build time)")
 	}
-	if config.LastFMAPIKey == "" {
-		return nil, fmt.Errorf("LASTFM_API_KEY is required (set via environment variable or embedded at build time)")
-	}
-	if config.LastFMAPISecret == "" {
-		return nil, fmt.Errorf("LASTFM_API_SECRET is required (set via environment variable or embedded at build time)")
+	if config.MusicProvider == ProviderLastFM {
+		if config.LastFMAPIKey == "" {
+			return nil, fmt.Errorf("LASTFM_API_KEY is required (set via environment variable or embedded at build time)")
+		}
+		if config.LastFMAPISecret == "" {
+			return nil, fmt.Errorf("LASTFM_API_SECRET is required (set via environment variable or embedded at build time)")
+		}
 	}
 
 	// Optional runtime configuration

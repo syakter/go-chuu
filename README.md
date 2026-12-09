@@ -79,21 +79,39 @@ docker run --env-file .env --network=host go-chuu
 |----------|-------------|---------|
 | `SLACK_BOT_TOKEN` | Slack Bot User OAuth Token | `xoxb-...` |
 | `SLACK_APP_TOKEN` | Slack App Token | `xapp-...` |
-| `LASTFM_API_KEY` | Last.fm API Key | `abc123...` |
-| `LASTFM_API_SECRET` | Last.fm API Secret | `def456...` |
+| `LASTFM_API_KEY` | Last.fm API Key (only when `MUSIC_PROVIDER=lastfm`) | `abc123...` |
+| `LASTFM_API_SECRET` | Last.fm API Secret (only when `MUSIC_PROVIDER=lastfm`) | `def456...` |
 
 ### Optional Configuration
 
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `LOG_LEVEL` | `info` | Logging level (debug, info, warn, error) |
-| `USERS` | [default list] | Comma-separated list of Last.fm usernames |
+| `MUSIC_PROVIDER` | `lastfm` | Where listening data comes from: `lastfm` or `listenbrainz` |
+| `LISTENBRAINZ_TOKEN` | _(none)_ | Optional ListenBrainz user token; reads work without one |
+| `USERS` | [default list] | Comma-separated usernames on the selected provider |
 | `MAX_CONCURRENT_REQUESTS` | `10` | Maximum parallel API requests |
 | `CACHE_ENABLED` | `true` | Enable/disable response caching |
 | `CACHE_TTL` | `5m` | Cache time-to-live |
 | `REQUEST_TIMEOUT` | `30s` | API request timeout |
 | `SHUTDOWN_TIMEOUT` | `30s` | Graceful shutdown timeout |
 | `SLACK_CHANNEL_ID` | `C0392543PUY` | Default Slack channel for uploads |
+
+### Using ListenBrainz instead of Last.fm
+
+Set `MUSIC_PROVIDER=listenbrainz` to read listening data from [ListenBrainz](https://listenbrainz.org)
+(genres come from MusicBrainz through ListenBrainz). No API key is needed. Set `USERS` to everyone's
+**ListenBrainz** usernames: the default list is Last.fm usernames.
+
+Differences from Last.fm:
+
+- `!chart` and `!profile` aren't available yet; they still use Last.fm-only APIs.
+- `24h` and `7d` are rolling windows computed from each user's listens, so they're live.
+- Longer periods use ListenBrainz's statistics for the last *complete* calendar range (`1m` = last
+  month, `3m` = last quarter, `6m` = last half-year, `1y` = last year). ListenBrainz recomputes these
+  about once a day, so they can lag by up to a day.
+- Fan lookups (`!artist`, `!t`, album fans), `!disco` and `!dt` search each user's all-time top
+  1,000 artists, albums or tracks. Anything outside someone's top 1,000 counts as 0.
 
 ### AI Configuration (Ollama)
 
@@ -197,6 +215,8 @@ internal/
 ├── config/        # Configuration management
 ├── errors/        # Custom error types
 ├── lastfm/        # Last.fm API client with concurrency
+├── listenbrainz/  # ListenBrainz client (alternative music provider)
+├── music/         # Provider interface shared by Last.fm and ListenBrainz
 ├── ollama/        # Ollama HTTP client for local LLM inference
 ├── profile/       # Profile card data fetching and formatting
 ├── slack/         # Slack event handling

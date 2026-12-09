@@ -18,7 +18,9 @@ import (
 	"github.com/syakter/go-chuu/internal/config"
 	"github.com/syakter/go-chuu/internal/errors"
 	"github.com/syakter/go-chuu/internal/lastfm"
+	"github.com/syakter/go-chuu/internal/listenbrainz"
 	"github.com/syakter/go-chuu/internal/logger"
+	"github.com/syakter/go-chuu/internal/music"
 	"github.com/syakter/go-chuu/internal/ollama"
 	"github.com/syakter/go-chuu/internal/profile"
 	"github.com/syakter/go-chuu/internal/types"
@@ -48,12 +50,22 @@ func run() error {
 	})
 
 	botCache := cache.NewInMemoryCache(1000)
-	lastfmClient := lastfm.NewClient(cfg, botCache, log)
 
-	tempDir := filepath.Join(os.TempDir(), "go-chuu-charts")
-	chartGen := charts.NewGenerator(log, tempDir, lastfmClient)
-	if err := chartGen.EnsureTempDir(); err != nil {
-		return fmt.Errorf("failed to create temp directory: %w", err)
+	// Charts and profiles still need Last.fm-only APIs, so they exist only with that provider.
+	var provider music.Provider
+	var chartGen *charts.Generator
+	switch cfg.MusicProvider {
+	case config.ProviderListenBrainz:
+		provider = listenbrainz.NewClient(cfg, botCache, log)
+	default:
+		lastfmClient := lastfm.NewClient(cfg, botCache, log)
+		provider = lastfmClient
+
+		tempDir := filepath.Join(os.TempDir(), "go-chuu-charts")
+		chartGen = charts.NewGenerator(log, tempDir, lastfmClient)
+		if err := chartGen.EnsureTempDir(); err != nil {
+			return fmt.Errorf("failed to create temp directory: %w", err)
+		}
 	}
 
 	// Create Ollama client (optional — only if OLLAMA_URL is set)
@@ -100,10 +112,10 @@ func run() error {
 	ctx, cancel := context.WithTimeout(context.Background(), cfg.RequestTimeout)
 	defer cancel()
 
-	return dispatch(ctx, cmd, lastfmClient, chartGen, ollamaClient)
+	return dispatch(ctx, cmd, provider, chartGen, ollamaClient)
 }
 
-func dispatch(ctx context.Context, cmd *types.Command, lf *lastfm.Client, chartGen *charts.Generator, ollamaClient *ollama.Client) error {
+func dispatch(ctx context.Context, cmd *types.Command, lf music.Provider, chartGen *charts.Generator, ollamaClient *ollama.Client) error {
 	switch cmd.Type {
 	case types.CommandHelp:
 		fmt.Print(commands.GetHelpText())
@@ -188,6 +200,9 @@ func dispatch(ctx context.Context, cmd *types.Command, lf *lastfm.Client, chartG
 // --- command handlers ---
 
 func handleChart(ctx context.Context, cmd *types.Command, chartGen *charts.Generator) error {
+	if chartGen == nil {
+		return fmt.Errorf("!chart isn't available with ListenBrainz yet")
+	}
 	fileUpload, err := chartGen.GenerateAlbumChart(ctx, cmd.User, cmd.Period, cmd.ChartSize)
 	if err != nil {
 		return fmt.Errorf("%s", errors.GetUserFriendlyMessage(err))
@@ -208,7 +223,7 @@ func handleChart(ctx context.Context, cmd *types.Command, chartGen *charts.Gener
 	return nil
 }
 
-func handleNowPlaying(ctx context.Context, lf *lastfm.Client) error {
+func handleNowPlaying(ctx context.Context, lf music.Provider) error {
 	nowPlaying, err := lf.GetNowPlaying(ctx)
 	if err != nil {
 		return fmt.Errorf("%s", errors.GetUserFriendlyMessage(err))
@@ -228,7 +243,7 @@ func handleNowPlaying(ctx context.Context, lf *lastfm.Client) error {
 	return nil
 }
 
-func handleArtistFans(ctx context.Context, cmd *types.Command, lf *lastfm.Client) error {
+func handleArtistFans(ctx context.Context, cmd *types.Command, lf music.Provider) error {
 	userCounts, err := lf.GetArtistScrobbles(ctx, cmd.Artist)
 	if err != nil {
 		return fmt.Errorf("%s", errors.GetUserFriendlyMessage(err))
@@ -238,7 +253,7 @@ func handleArtistFans(ctx context.Context, cmd *types.Command, lf *lastfm.Client
 	return nil
 }
 
-func handleAlbumFans(ctx context.Context, cmd *types.Command, lf *lastfm.Client) error {
+func handleAlbumFans(ctx context.Context, cmd *types.Command, lf music.Provider) error {
 	userCounts, err := lf.GetAlbumScrobbles(ctx, cmd.Artist, cmd.Album)
 	if err != nil {
 		return fmt.Errorf("%s", errors.GetUserFriendlyMessage(err))
@@ -248,7 +263,7 @@ func handleAlbumFans(ctx context.Context, cmd *types.Command, lf *lastfm.Client)
 	return nil
 }
 
-func handleTrackFans(ctx context.Context, cmd *types.Command, lf *lastfm.Client) error {
+func handleTrackFans(ctx context.Context, cmd *types.Command, lf music.Provider) error {
 	userCounts, err := lf.GetTrackScrobbles(ctx, cmd.Artist, cmd.Track)
 	if err != nil {
 		return fmt.Errorf("%s", errors.GetUserFriendlyMessage(err))
@@ -258,7 +273,7 @@ func handleTrackFans(ctx context.Context, cmd *types.Command, lf *lastfm.Client)
 	return nil
 }
 
-func handleLeaderboard(ctx context.Context, lf *lastfm.Client) error {
+func handleLeaderboard(ctx context.Context, lf music.Provider) error {
 	leaderboard, err := lf.GetWeeklyLeaderboard(ctx)
 	if err != nil {
 		return fmt.Errorf("%s", errors.GetUserFriendlyMessage(err))
@@ -291,7 +306,7 @@ func handleLeaderboard(ctx context.Context, lf *lastfm.Client) error {
 	return nil
 }
 
-func handleTopTracks(ctx context.Context, cmd *types.Command, lf *lastfm.Client) error {
+func handleTopTracks(ctx context.Context, cmd *types.Command, lf music.Provider) error {
 	tracks, err := lf.GetUserTopTracks(ctx, cmd.User, cmd.Period, 10)
 	if err != nil {
 		return fmt.Errorf("%s", errors.GetUserFriendlyMessage(err))
@@ -305,7 +320,7 @@ func handleTopTracks(ctx context.Context, cmd *types.Command, lf *lastfm.Client)
 	return nil
 }
 
-func handleTopAlbums(ctx context.Context, cmd *types.Command, lf *lastfm.Client) error {
+func handleTopAlbums(ctx context.Context, cmd *types.Command, lf music.Provider) error {
 	albums, err := lf.GetUserTopAlbums(ctx, cmd.User, cmd.Period, 10)
 	if err != nil {
 		return fmt.Errorf("%s", errors.GetUserFriendlyMessage(err))
@@ -319,7 +334,7 @@ func handleTopAlbums(ctx context.Context, cmd *types.Command, lf *lastfm.Client)
 	return nil
 }
 
-func handleTopArtists(ctx context.Context, cmd *types.Command, lf *lastfm.Client) error {
+func handleTopArtists(ctx context.Context, cmd *types.Command, lf music.Provider) error {
 	artists, err := lf.GetUserTopArtists(ctx, cmd.User, cmd.Period, 10)
 	if err != nil {
 		return fmt.Errorf("%s", errors.GetUserFriendlyMessage(err))
@@ -333,7 +348,7 @@ func handleTopArtists(ctx context.Context, cmd *types.Command, lf *lastfm.Client
 	return nil
 }
 
-func handleRecentTracks(ctx context.Context, cmd *types.Command, lf *lastfm.Client) error {
+func handleRecentTracks(ctx context.Context, cmd *types.Command, lf music.Provider) error {
 	tracks, err := lf.GetUserRecentTracks(ctx, cmd.User, cmd.Limit)
 	if err != nil {
 		return fmt.Errorf("%s", errors.GetUserFriendlyMessage(err))
@@ -347,7 +362,7 @@ func handleRecentTracks(ctx context.Context, cmd *types.Command, lf *lastfm.Clie
 	return nil
 }
 
-func handleTopAlbumsAll(ctx context.Context, cmd *types.Command, lf *lastfm.Client) error {
+func handleTopAlbumsAll(ctx context.Context, cmd *types.Command, lf music.Provider) error {
 	period := cmd.Period
 	if period == "" {
 		period = "7d"
@@ -371,7 +386,7 @@ func handleTopAlbumsAll(ctx context.Context, cmd *types.Command, lf *lastfm.Clie
 	return nil
 }
 
-func handleTopTracksAll(ctx context.Context, cmd *types.Command, lf *lastfm.Client) error {
+func handleTopTracksAll(ctx context.Context, cmd *types.Command, lf music.Provider) error {
 	period := cmd.Period
 	if period == "" {
 		period = "7d"
@@ -395,7 +410,7 @@ func handleTopTracksAll(ctx context.Context, cmd *types.Command, lf *lastfm.Clie
 	return nil
 }
 
-func handleDisco(ctx context.Context, cmd *types.Command, lf *lastfm.Client) error {
+func handleDisco(ctx context.Context, cmd *types.Command, lf music.Provider) error {
 	albums, err := lf.GetUserTopAlbumsByArtist(ctx, cmd.User, cmd.Artist, 10)
 	if err != nil {
 		return fmt.Errorf("%s", errors.GetUserFriendlyMessage(err))
@@ -414,7 +429,7 @@ func handleDisco(ctx context.Context, cmd *types.Command, lf *lastfm.Client) err
 	return nil
 }
 
-func handleDiscoveryTrack(ctx context.Context, cmd *types.Command, lf *lastfm.Client) error {
+func handleDiscoveryTrack(ctx context.Context, cmd *types.Command, lf music.Provider) error {
 	tracks, err := lf.GetUserTopTracksByArtist(ctx, cmd.User, cmd.Artist, 10)
 	if err != nil {
 		return fmt.Errorf("%s", errors.GetUserFriendlyMessage(err))
@@ -433,7 +448,7 @@ func handleDiscoveryTrack(ctx context.Context, cmd *types.Command, lf *lastfm.Cl
 	return nil
 }
 
-func handleRecommend(ctx context.Context, cmd *types.Command, lf *lastfm.Client) error {
+func handleRecommend(ctx context.Context, cmd *types.Command, lf music.Provider) error {
 	period := cmd.Period
 	if period == "" {
 		period = "overall"
@@ -461,7 +476,7 @@ func handleRecommend(ctx context.Context, cmd *types.Command, lf *lastfm.Client)
 	return nil
 }
 
-func handleAIRec(ctx context.Context, cmd *types.Command, lf *lastfm.Client, ol *ollama.Client) error {
+func handleAIRec(ctx context.Context, cmd *types.Command, lf music.Provider, ol *ollama.Client) error {
 	if ol == nil {
 		return fmt.Errorf("AI features are not configured — set OLLAMA_URL to enable airec")
 	}
@@ -511,7 +526,7 @@ func buildRecPrompt(username string, topArtists []string, topGenres []types.Genr
 	return sb.String()
 }
 
-func handleHiddenGem(ctx context.Context, cmd *types.Command, lf *lastfm.Client) error {
+func handleHiddenGem(ctx context.Context, cmd *types.Command, lf music.Provider) error {
 	period := cmd.Period
 	if period == "" {
 		period = "overall"
@@ -547,7 +562,7 @@ func handleHiddenGem(ctx context.Context, cmd *types.Command, lf *lastfm.Client)
 // affinityDetailLimit is how many of the top matches get their shared artists spelled out
 const affinityDetailLimit = 3
 
-func handleAffinity(ctx context.Context, cmd *types.Command, lf *lastfm.Client) error {
+func handleAffinity(ctx context.Context, cmd *types.Command, lf music.Provider) error {
 	period := cmd.Period
 	if period == "" {
 		period = "overall"
@@ -587,7 +602,11 @@ func handleAffinity(ctx context.Context, cmd *types.Command, lf *lastfm.Client) 
 	return nil
 }
 
-func handleProfile(ctx context.Context, cmd *types.Command, lf *lastfm.Client) error {
+func handleProfile(ctx context.Context, cmd *types.Command, provider music.Provider) error {
+	lf, ok := provider.(*lastfm.Client)
+	if !ok {
+		return fmt.Errorf("!profile isn't available with ListenBrainz yet")
+	}
 	path, err := profile.Generate(ctx, lf.GetAPI(), cmd.User, cmd.Period)
 	if err != nil {
 		return fmt.Errorf("%s", errors.GetUserFriendlyMessage(err))
@@ -606,7 +625,7 @@ func handleProfile(ctx context.Context, cmd *types.Command, lf *lastfm.Client) e
 	return nil
 }
 
-func handleTopGenres(ctx context.Context, cmd *types.Command, lf *lastfm.Client) error {
+func handleTopGenres(ctx context.Context, cmd *types.Command, lf music.Provider) error {
 	genres, err := lf.GetUserTopGenres(ctx, cmd.User, cmd.Period, 10)
 	if err != nil {
 		return fmt.Errorf("%s", errors.GetUserFriendlyMessage(err))
@@ -625,7 +644,7 @@ func handleTopGenres(ctx context.Context, cmd *types.Command, lf *lastfm.Client)
 	return nil
 }
 
-func handleVibe(ctx context.Context, cmd *types.Command, lf *lastfm.Client, ol *ollama.Client) error {
+func handleVibe(ctx context.Context, cmd *types.Command, lf music.Provider, ol *ollama.Client) error {
 	if ol == nil {
 		return fmt.Errorf("AI features are not configured — set OLLAMA_URL to enable vibe")
 	}
@@ -675,7 +694,7 @@ func handleVibe(ctx context.Context, cmd *types.Command, lf *lastfm.Client, ol *
 	return nil
 }
 
-func handleRecap(cmd *types.Command, lf *lastfm.Client, ol *ollama.Client) error {
+func handleRecap(cmd *types.Command, lf music.Provider, ol *ollama.Client) error {
 	if ol == nil {
 		return fmt.Errorf("AI features are not configured — set OLLAMA_URL to enable recap")
 	}
@@ -709,7 +728,7 @@ func handleRecap(cmd *types.Command, lf *lastfm.Client, ol *ollama.Client) error
 	return nil
 }
 
-func buildRecapPromptCLI(data *lastfm.GroupRecapData) string {
+func buildRecapPromptCLI(data *types.GroupRecapData) string {
 	var sb strings.Builder
 
 	sb.WriteString("You are a witty music journalist writing a brief group listening recap for a friend group chat.\n")
