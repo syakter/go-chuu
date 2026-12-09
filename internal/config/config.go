@@ -16,9 +16,15 @@ type Config struct {
 	SlackAppToken  string `json:"-"`
 	SlackChannelID string `json:"slack_channel_id"`
 
-	// Last.fm configuration
+	// MusicProvider selects where listening data comes from: ProviderLastFM or ProviderListenBrainz
+	MusicProvider string `json:"music_provider"`
+
+	// Last.fm configuration (required when MusicProvider is lastfm)
 	LastFMAPIKey    string `json:"-"`
 	LastFMAPISecret string `json:"-"`
+
+	// ListenBrainz configuration (optional user token; reads work without one)
+	ListenBrainzToken string `json:"-"`
 
 	// Application configuration
 	Users           []string      `json:"users"`
@@ -42,6 +48,12 @@ type Config struct {
 	RecapWeekday  int    `json:"recap_weekday"`  // 0=Sunday … 6=Saturday (default 1=Monday)
 	RecapHour     int    `json:"recap_hour"`     // 0–23, hour of day to post (default 9)
 }
+
+// Music providers accepted in MUSIC_PROVIDER
+const (
+	ProviderLastFM       = "lastfm"
+	ProviderListenBrainz = "listenbrainz"
+)
 
 // DefaultUsers represents the default user group
 var DefaultUsers = []string{
@@ -72,14 +84,22 @@ func Load() (*Config, error) {
 		RecapSchedule:         getEnv("RECAP_SCHEDULE", ""),
 		RecapWeekday:          getEnvInt("RECAP_WEEKDAY", 1),
 		RecapHour:             getEnvInt("RECAP_HOUR", 9),
+		MusicProvider:         strings.ToLower(strings.TrimSpace(getEnv("MUSIC_PROVIDER", ProviderLastFM))),
+		ListenBrainzToken:     os.Getenv("LISTENBRAINZ_TOKEN"),
+	}
+
+	if err := config.validateProvider(); err != nil {
+		return nil, err
 	}
 
 	// Required environment variables
 	requiredVars := map[string]*string{
-		"SLACK_BOT_TOKEN":   &config.SlackBotToken,
-		"SLACK_APP_TOKEN":   &config.SlackAppToken,
-		"LASTFM_API_KEY":    &config.LastFMAPIKey,
-		"LASTFM_API_SECRET": &config.LastFMAPISecret,
+		"SLACK_BOT_TOKEN": &config.SlackBotToken,
+		"SLACK_APP_TOKEN": &config.SlackAppToken,
+	}
+	if config.MusicProvider == ProviderLastFM {
+		requiredVars["LASTFM_API_KEY"] = &config.LastFMAPIKey
+		requiredVars["LASTFM_API_SECRET"] = &config.LastFMAPISecret
 	}
 
 	// Check required variables
@@ -103,7 +123,7 @@ func Load() (*Config, error) {
 	return config, nil
 }
 
-// LoadForCLI loads configuration for CLI mode — only requires Last.fm API keys.
+// LoadForCLI loads configuration for CLI mode — only requires the music provider's credentials.
 // Slack tokens are not required or validated.
 func LoadForCLI() (*Config, error) {
 	cfg := &Config{
@@ -122,12 +142,18 @@ func LoadForCLI() (*Config, error) {
 		RecapSchedule:         getEnv("RECAP_SCHEDULE", ""),
 		RecapWeekday:          getEnvInt("RECAP_WEEKDAY", 1),
 		RecapHour:             getEnvInt("RECAP_HOUR", 9),
+		MusicProvider:         strings.ToLower(strings.TrimSpace(getEnv("MUSIC_PROVIDER", ProviderLastFM))),
+		ListenBrainzToken:     os.Getenv("LISTENBRAINZ_TOKEN"),
+	}
+
+	if err := cfg.validateProvider(); err != nil {
+		return nil, err
 	}
 
 	cfg.LastFMAPIKey = os.Getenv("LASTFM_API_KEY")
 	cfg.LastFMAPISecret = os.Getenv("LASTFM_API_SECRET")
 
-	if cfg.LastFMAPIKey == "" || cfg.LastFMAPISecret == "" {
+	if cfg.MusicProvider == ProviderLastFM && (cfg.LastFMAPIKey == "" || cfg.LastFMAPISecret == "") {
 		return nil, fmt.Errorf("LASTFM_API_KEY and LASTFM_API_SECRET are required")
 	}
 
@@ -139,6 +165,16 @@ func LoadForCLI() (*Config, error) {
 	}
 
 	return cfg, cfg.Validate()
+}
+
+// validateProvider checks MUSIC_PROVIDER, which decides which other settings are required.
+func (c *Config) validateProvider() error {
+	switch c.MusicProvider {
+	case ProviderLastFM, ProviderListenBrainz:
+		return nil
+	default:
+		return fmt.Errorf("invalid MUSIC_PROVIDER %q (valid: %s, %s)", c.MusicProvider, ProviderLastFM, ProviderListenBrainz)
+	}
 }
 
 // Validate validates the configuration

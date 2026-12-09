@@ -229,3 +229,18 @@ type GenreCounts []GenreCount
 func (gc GenreCounts) MarshalJSON() ([]byte, error) {
 	return json.Marshal([]GenreCount(gc))
 }
+
+// UserRecapEntry holds per-user listening data for a recap period.
+type UserRecapEntry struct {
+	Username   string
+	TopArtists []string // names of top artists by playcount
+	TotalPlays int      // sum of top-artist playcounts (proxy for activity)
+}
+
+// GroupRecapData holds aggregated group listening data for a recap period.
+type GroupRecapData struct {
+	Period    string
+	Users     []UserRecapEntry // sorted by TotalPlays descending
+	TopAlbums []AlbumCount     // top 10 albums across the group
+	TopTracks []TrackCount     // top 10 tracks across the group
+}

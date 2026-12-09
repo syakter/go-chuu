@@ -17,7 +17,9 @@ import (
 	"github.com/syakter/go-chuu/internal/commands"
 	"github.com/syakter/go-chuu/internal/config"
 	"github.com/syakter/go-chuu/internal/lastfm"
+	"github.com/syakter/go-chuu/internal/listenbrainz"
 	"github.com/syakter/go-chuu/internal/logger"
+	"github.com/syakter/go-chuu/internal/music"
 	"github.com/syakter/go-chuu/internal/ollama"
 	"github.com/syakter/go-chuu/internal/slack"
 )
@@ -85,15 +87,24 @@ func run() error {
 		logger.Info("Cache disabled")
 	}
 
-	// Create Last.fm client
-	lastfmClient := lastfm.NewClient(cfg, botCache, logger)
+	// Create the music provider. Charts still need Last.fm's album images, so the chart
+	// generator only exists when Last.fm is the provider.
+	var provider music.Provider
+	var chartGen *charts.Generator
+	switch cfg.MusicProvider {
+	case config.ProviderListenBrainz:
+		provider = listenbrainz.NewClient(cfg, botCache, logger)
+	default:
+		lastfmClient := lastfm.NewClient(cfg, botCache, logger)
+		provider = lastfmClient
 
-	// Create charts generator
-	tempDir := filepath.Join(os.TempDir(), "go-chuu-charts")
-	chartGen := charts.NewGenerator(logger, tempDir, lastfmClient)
-	if err := chartGen.EnsureTempDir(); err != nil {
-		return fmt.Errorf("failed to create temp directory: %w", err)
+		tempDir := filepath.Join(os.TempDir(), "go-chuu-charts")
+		chartGen = charts.NewGenerator(logger, tempDir, lastfmClient)
+		if err := chartGen.EnsureTempDir(); err != nil {
+			return fmt.Errorf("failed to create temp directory: %w", err)
+		}
 	}
+	logger.Info("Music provider selected", "provider", cfg.MusicProvider)
 
 	// Create Ollama client (optional — only if OLLAMA_URL is set)
 	var ollamaClient *ollama.Client
@@ -115,7 +126,7 @@ func run() error {
 	parser := commands.NewParser(cfg.Users)
 
 	// Create Slack handler
-	slackHandler := slack.NewHandler(cfg, lastfmClient, chartGen, parser, logger, ollamaClient, logRing)
+	slackHandler := slack.NewHandler(cfg, provider, chartGen, parser, logger, ollamaClient, logRing)
 
 	// Setup graceful shutdown
 	ctx, cancel := context.WithCancel(context.Background())

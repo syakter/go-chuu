@@ -9,20 +9,12 @@ import (
 	"github.com/syakter/go-chuu/internal/types"
 )
 
-// UserRecapEntry holds per-user listening data for a recap period.
-type UserRecapEntry struct {
-	Username   string
-	TopArtists []string // names of top artists by playcount
-	TotalPlays int      // sum of top-artist playcounts (proxy for activity)
-}
-
-// GroupRecapData holds aggregated group listening data for a recap period.
-type GroupRecapData struct {
-	Period    string
-	Users     []UserRecapEntry   // sorted by TotalPlays descending
-	TopAlbums []types.AlbumCount // top 10 albums across the group
-	TopTracks []types.TrackCount // top 10 tracks across the group
-}
+// UserRecapEntry and GroupRecapData are shared with other providers; the aliases keep the
+// existing lastfm.* names working.
+type (
+	UserRecapEntry = types.UserRecapEntry
+	GroupRecapData = types.GroupRecapData
+)
 
 // FetchGroupRecapData gathers per-user and group-wide listening data for the given period.
 // Individual user failures are logged and skipped so the recap always returns partial data.

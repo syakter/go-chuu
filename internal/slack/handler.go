@@ -17,6 +17,7 @@ import (
 	"github.com/syakter/go-chuu/internal/errors"
 	"github.com/syakter/go-chuu/internal/lastfm"
 	"github.com/syakter/go-chuu/internal/logger"
+	"github.com/syakter/go-chuu/internal/music"
 	"github.com/syakter/go-chuu/internal/ollama"
 	"github.com/syakter/go-chuu/internal/profile"
 	"github.com/syakter/go-chuu/internal/types"
@@ -26,8 +27,9 @@ import (
 type Handler struct {
 	api          *slack.Client
 	client       *socketmode.Client
-	lastfmClient *lastfm.Client
-	chartGen     *charts.Generator
+	provider     music.Provider
+	lastfmClient *lastfm.Client    // nil unless the provider is Last.fm; needed by !profile
+	chartGen     *charts.Generator // nil unless the provider is Last.fm
 	parser       *commands.Parser
 	config       *config.Config
 	logger       *slog.Logger
@@ -39,7 +41,7 @@ type Handler struct {
 // NewHandler creates a new Slack handler
 func NewHandler(
 	cfg *config.Config,
-	lastfmClient *lastfm.Client,
+	provider music.Provider,
 	chartGen *charts.Generator,
 	parser *commands.Parser,
 	logger *slog.Logger,
@@ -53,9 +55,13 @@ func NewHandler(
 
 	client := socketmode.New(api)
 
+	// !profile still reads Last.fm's raw API, so keep the concrete client when that's the provider
+	lastfmClient, _ := provider.(*lastfm.Client)
+
 	return &Handler{
 		api:          api,
 		client:       client,
+		provider:     provider,
 		lastfmClient: lastfmClient,
 		chartGen:     chartGen,
 		parser:       parser,
@@ -261,6 +267,10 @@ func (h *Handler) processCommand(ctx context.Context, cmd *types.Command) *types
 
 // handleChartCommand processes chart generation commands
 func (h *Handler) handleChartCommand(ctx context.Context, cmd *types.Command) *types.BotResponse {
+	if h.chartGen == nil {
+		return unsupportedResponse("!chart")
+	}
+
 	fileUpload, err := h.chartGen.GenerateAlbumChart(ctx, cmd.User, cmd.Period, cmd.ChartSize)
 	if err != nil {
 		h.logger.Error("Failed to generate chart", "error", err, "user", cmd.User, "period", cmd.Period)
@@ -278,7 +288,7 @@ func (h *Handler) handleChartCommand(ctx context.Context, cmd *types.Command) *t
 
 // handleNowPlayingCommand processes now playing commands
 func (h *Handler) handleNowPlayingCommand(ctx context.Context) *types.BotResponse {
-	nowPlaying, err := h.lastfmClient.GetNowPlaying(ctx)
+	nowPlaying, err := h.provider.GetNowPlaying(ctx)
 	if err != nil {
 		h.logger.Error("Failed to get now playing", "error", err)
 		return &types.BotResponse{
@@ -309,7 +319,7 @@ func (h *Handler) handleNowPlayingCommand(ctx context.Context) *types.BotRespons
 
 // handleArtistFansCommand processes artist fans commands
 func (h *Handler) handleArtistFansCommand(ctx context.Context, cmd *types.Command) *types.BotResponse {
-	userCounts, err := h.lastfmClient.GetArtistScrobbles(ctx, cmd.Artist)
+	userCounts, err := h.provider.GetArtistScrobbles(ctx, cmd.Artist)
 	if err != nil {
 		h.logger.Error("Failed to get artist scrobbles", "error", err, "artist", cmd.Artist)
 		return &types.BotResponse{
@@ -328,7 +338,7 @@ func (h *Handler) handleArtistFansCommand(ctx context.Context, cmd *types.Comman
 
 // handleAlbumFansCommand processes album fans commands
 func (h *Handler) handleAlbumFansCommand(ctx context.Context, cmd *types.Command) *types.BotResponse {
-	userCounts, err := h.lastfmClient.GetAlbumScrobbles(ctx, cmd.Artist, cmd.Album)
+	userCounts, err := h.provider.GetAlbumScrobbles(ctx, cmd.Artist, cmd.Album)
 	if err != nil {
 		h.logger.Error("Failed to get album scrobbles", "error", err, "artist", cmd.Artist, "album", cmd.Album)
 		return &types.BotResponse{
@@ -347,7 +357,7 @@ func (h *Handler) handleAlbumFansCommand(ctx context.Context, cmd *types.Command
 
 // handleTrackFansCommand processes track fans commands
 func (h *Handler) handleTrackFansCommand(ctx context.Context, cmd *types.Command) *types.BotResponse {
-	userCounts, err := h.lastfmClient.GetTrackScrobbles(ctx, cmd.Artist, cmd.Track)
+	userCounts, err := h.provider.GetTrackScrobbles(ctx, cmd.Artist, cmd.Track)
 	if err != nil {
 		h.logger.Error("Failed to get track scrobbles", "error", err, "artist", cmd.Artist, "track", cmd.Track)
 		return &types.BotResponse{
@@ -366,7 +376,7 @@ func (h *Handler) handleTrackFansCommand(ctx context.Context, cmd *types.Command
 
 // handleLeaderboardCommand processes leaderboard commands
 func (h *Handler) handleLeaderboardCommand(ctx context.Context) *types.BotResponse {
-	leaderboard, err := h.lastfmClient.GetWeeklyLeaderboard(ctx)
+	leaderboard, err := h.provider.GetWeeklyLeaderboard(ctx)
 	if err != nil {
 		h.logger.Error("Failed to get weekly leaderboard", "error", err)
 		return &types.BotResponse{
@@ -408,7 +418,7 @@ func (h *Handler) handleLeaderboardCommand(ctx context.Context) *types.BotRespon
 
 // handleTopTracksCommand processes top tracks commands
 func (h *Handler) handleTopTracksCommand(ctx context.Context, cmd *types.Command) *types.BotResponse {
-	tracks, err := h.lastfmClient.GetUserTopTracks(ctx, cmd.User, cmd.Period, 10)
+	tracks, err := h.provider.GetUserTopTracks(ctx, cmd.User, cmd.Period, 10)
 	if err != nil {
 		h.logger.Error("Failed to get user top tracks", "error", err, "user", cmd.User, "period", cmd.Period)
 		return &types.BotResponse{
@@ -578,7 +588,7 @@ func (h *Handler) sendErrorResponse(channel string, err error) {
 
 // handleTopAlbumsCommand processes top albums commands
 func (h *Handler) handleTopAlbumsCommand(ctx context.Context, cmd *types.Command) *types.BotResponse {
-	albums, err := h.lastfmClient.GetUserTopAlbums(ctx, cmd.User, cmd.Period, 10)
+	albums, err := h.provider.GetUserTopAlbums(ctx, cmd.User, cmd.Period, 10)
 	if err != nil {
 		h.logger.Error("Failed to get user top albums", "error", err, "user", cmd.User, "period", cmd.Period)
 		return &types.BotResponse{
@@ -603,7 +613,7 @@ func (h *Handler) handleTopAlbumsCommand(ctx context.Context, cmd *types.Command
 
 // handleTopArtistsCommand processes top artists commands
 func (h *Handler) handleTopArtistsCommand(ctx context.Context, cmd *types.Command) *types.BotResponse {
-	artists, err := h.lastfmClient.GetUserTopArtists(ctx, cmd.User, cmd.Period, 10)
+	artists, err := h.provider.GetUserTopArtists(ctx, cmd.User, cmd.Period, 10)
 	if err != nil {
 		h.logger.Error("Failed to get user top artists", "error", err, "user", cmd.User, "period", cmd.Period)
 		return &types.BotResponse{
@@ -628,7 +638,7 @@ func (h *Handler) handleTopArtistsCommand(ctx context.Context, cmd *types.Comman
 
 // handleRecentTracksCommand processes recent tracks commands
 func (h *Handler) handleRecentTracksCommand(ctx context.Context, cmd *types.Command) *types.BotResponse {
-	tracks, err := h.lastfmClient.GetUserRecentTracks(ctx, cmd.User, cmd.Limit)
+	tracks, err := h.provider.GetUserRecentTracks(ctx, cmd.User, cmd.Limit)
 	if err != nil {
 		h.logger.Error("Failed to get user recent tracks", "error", err, "user", cmd.User, "limit", cmd.Limit)
 		return &types.BotResponse{
@@ -657,7 +667,7 @@ func (h *Handler) handleTopAlbumsAllCommand(ctx context.Context, cmd *types.Comm
 		period = "7d" // default to 7 days
 	}
 
-	albums, err := h.lastfmClient.GetTopAlbumsAcrossUsers(ctx, period, 10)
+	albums, err := h.provider.GetTopAlbumsAcrossUsers(ctx, period, 10)
 	if err != nil {
 		h.logger.Error("Failed to get top albums across users", "error", err, "period", period)
 		return &types.BotResponse{
@@ -694,7 +704,7 @@ func (h *Handler) handleTopTracksAllCommand(ctx context.Context, cmd *types.Comm
 		period = "7d" // default to 7 days
 	}
 
-	tracks, err := h.lastfmClient.GetTopTracksAcrossUsers(ctx, period, 10)
+	tracks, err := h.provider.GetTopTracksAcrossUsers(ctx, period, 10)
 	if err != nil {
 		h.logger.Error("Failed to get top tracks across users", "error", err, "period", period)
 		return &types.BotResponse{
@@ -726,7 +736,7 @@ func (h *Handler) handleTopTracksAllCommand(ctx context.Context, cmd *types.Comm
 
 // handleDiscoCommand processes disco commands
 func (h *Handler) handleDiscoCommand(ctx context.Context, cmd *types.Command) *types.BotResponse {
-	albums, err := h.lastfmClient.GetUserTopAlbumsByArtist(ctx, cmd.User, cmd.Artist, 10)
+	albums, err := h.provider.GetUserTopAlbumsByArtist(ctx, cmd.User, cmd.Artist, 10)
 	if err != nil {
 		h.logger.Error("Failed to get user albums by artist", "error", err, "user", cmd.User, "artist", cmd.Artist)
 		return &types.BotResponse{
@@ -762,7 +772,7 @@ func (h *Handler) handleRecommendCommand(ctx context.Context, cmd *types.Command
 		period = "overall"
 	}
 
-	recommendations, err := h.lastfmClient.GetGroupRecommendations(ctx, cmd.User, period)
+	recommendations, err := h.provider.GetGroupRecommendations(ctx, cmd.User, period)
 	if err != nil {
 		h.logger.Error("Failed to get group recommendations", "error", err, "user", cmd.User, "period", period)
 		return &types.BotResponse{
@@ -810,7 +820,7 @@ func (h *Handler) handleAIRecCommand(ctx context.Context, cmd *types.Command) *t
 		period = "overall"
 	}
 
-	artists, err := h.lastfmClient.GetUserTopArtists(ctx, cmd.User, period, 10)
+	artists, err := h.provider.GetUserTopArtists(ctx, cmd.User, period, 10)
 	if err != nil {
 		h.logger.Error("Failed to get top artists for airec", "error", err, "user", cmd.User)
 		return &types.BotResponse{
@@ -819,7 +829,7 @@ func (h *Handler) handleAIRecCommand(ctx context.Context, cmd *types.Command) *t
 		}
 	}
 
-	genres, err := h.lastfmClient.GetUserTopGenres(ctx, cmd.User, period, 8)
+	genres, err := h.provider.GetUserTopGenres(ctx, cmd.User, period, 8)
 	if err != nil {
 		h.logger.Warn("Could not fetch genres for airec", "error", err)
 	}
@@ -849,7 +859,7 @@ func (h *Handler) handleHiddenGemCommand(ctx context.Context, cmd *types.Command
 		period = "overall"
 	}
 
-	gems, err := h.lastfmClient.GetHiddenGem(ctx, cmd.User, period)
+	gems, err := h.provider.GetHiddenGem(ctx, cmd.User, period)
 	if err != nil {
 		h.logger.Error("Failed to get hidden gems", "error", err, "user", cmd.User, "period", period)
 		return &types.BotResponse{
@@ -900,7 +910,7 @@ func (h *Handler) handleAffinityCommand(ctx context.Context, cmd *types.Command)
 		period = "overall"
 	}
 
-	scores, err := h.lastfmClient.GetAffinity(ctx, cmd.User, period)
+	scores, err := h.provider.GetAffinity(ctx, cmd.User, period)
 	if err != nil {
 		h.logger.Error("Failed to get affinity", "error", err, "user", cmd.User, "period", period)
 		return &types.BotResponse{
@@ -948,6 +958,10 @@ func (h *Handler) handleAffinityCommand(ctx context.Context, cmd *types.Command)
 
 // handleProfileCommand processes profile card commands
 func (h *Handler) handleProfileCommand(ctx context.Context, cmd *types.Command) *types.BotResponse {
+	if h.lastfmClient == nil {
+		return unsupportedResponse("!profile")
+	}
+
 	data, err := profile.FetchData(ctx, h.lastfmClient.GetAPI(), cmd.User, cmd.Period)
 	if err != nil {
 		h.logger.Error("Failed to fetch profile data", "error", err, "user", cmd.User, "period", cmd.Period)
@@ -965,7 +979,7 @@ func (h *Handler) handleProfileCommand(ctx context.Context, cmd *types.Command) 
 
 // handleTopGenresCommand processes top genres commands
 func (h *Handler) handleTopGenresCommand(ctx context.Context, cmd *types.Command) *types.BotResponse {
-	genres, err := h.lastfmClient.GetUserTopGenres(ctx, cmd.User, cmd.Period, 10)
+	genres, err := h.provider.GetUserTopGenres(ctx, cmd.User, cmd.Period, 10)
 	if err != nil {
 		h.logger.Error("Failed to get user top genres", "error", err, "user", cmd.User, "period", cmd.Period)
 		return &types.BotResponse{
@@ -1004,7 +1018,7 @@ func (h *Handler) handleVibeCommand(ctx context.Context, cmd *types.Command) *ty
 		}
 	}
 
-	genres, err := h.lastfmClient.GetUserTopGenres(ctx, cmd.User, cmd.Period, 10)
+	genres, err := h.provider.GetUserTopGenres(ctx, cmd.User, cmd.Period, 10)
 	if err != nil {
 		h.logger.Error("Failed to get genres for vibe", "error", err, "user", cmd.User)
 		return &types.BotResponse{
@@ -1013,7 +1027,7 @@ func (h *Handler) handleVibeCommand(ctx context.Context, cmd *types.Command) *ty
 		}
 	}
 
-	artists, err := h.lastfmClient.GetUserTopArtists(ctx, cmd.User, cmd.Period, 10)
+	artists, err := h.provider.GetUserTopArtists(ctx, cmd.User, cmd.Period, 10)
 	if err != nil {
 		h.logger.Error("Failed to get artists for vibe", "error", err, "user", cmd.User)
 		return &types.BotResponse{
@@ -1051,7 +1065,7 @@ func (h *Handler) handleVibeCommand(ctx context.Context, cmd *types.Command) *ty
 
 // handleDiscoveryTrackCommand processes discovery track commands
 func (h *Handler) handleDiscoveryTrackCommand(ctx context.Context, cmd *types.Command) *types.BotResponse {
-	tracks, err := h.lastfmClient.GetUserTopTracksByArtist(ctx, cmd.User, cmd.Artist, 10)
+	tracks, err := h.provider.GetUserTopTracksByArtist(ctx, cmd.User, cmd.Artist, 10)
 	if err != nil {
 		h.logger.Error("Failed to get user tracks by artist", "error", err, "user", cmd.User, "artist", cmd.Artist)
 		return &types.BotResponse{
@@ -1114,7 +1128,7 @@ func (h *Handler) handleRecapCommand(ctx context.Context, cmd *types.Command) *t
 
 // generateRecap fetches group data and produces an AI narrative for the given period.
 func (h *Handler) generateRecap(ctx context.Context, period string) (string, error) {
-	data, err := h.lastfmClient.FetchGroupRecapData(ctx, period)
+	data, err := h.provider.FetchGroupRecapData(ctx, period)
 	if err != nil {
 		return "", err
 	}
@@ -1134,7 +1148,7 @@ func (h *Handler) generateRecap(ctx context.Context, period string) (string, err
 }
 
 // buildRecapPrompt constructs the AI prompt for a group listening recap.
-func buildRecapPrompt(data *lastfm.GroupRecapData) string {
+func buildRecapPrompt(data *types.GroupRecapData) string {
 	var sb strings.Builder
 
 	sb.WriteString("You are a witty music journalist writing a brief group listening recap for a friend group chat.\n")
@@ -1275,4 +1289,12 @@ func (h *Handler) handleLogsCommand(cmd *types.Command) *types.BotResponse {
 		text = "…" + text[len(text)-maxLen:]
 	}
 	return &types.BotResponse{Type: types.ResponseTypeText, Content: "```\n" + text + "\n```"}
+}
+
+// unsupportedResponse answers commands that still depend on Last.fm-only APIs.
+func unsupportedResponse(command string) *types.BotResponse {
+	return &types.BotResponse{
+		Type:  types.ResponseTypeError,
+		Error: command + " isn't available with ListenBrainz yet.",
+	}
 }
