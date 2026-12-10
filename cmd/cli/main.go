@@ -51,21 +51,22 @@ func run() error {
 
 	botCache := cache.NewInMemoryCache(1000)
 
-	// Charts and profiles still need Last.fm-only APIs, so they exist only with that provider.
+	// Create the music provider and the chart generator that reads albums from it.
+	tempDir := filepath.Join(os.TempDir(), "go-chuu-charts")
 	var provider music.Provider
 	var chartGen *charts.Generator
 	switch cfg.MusicProvider {
 	case config.ProviderListenBrainz:
-		provider = listenbrainz.NewClient(cfg, botCache, log)
+		lbClient := listenbrainz.NewClient(cfg, botCache, log)
+		provider = lbClient
+		chartGen = charts.NewGeneratorFromSource(log, tempDir, lbClient)
 	default:
 		lastfmClient := lastfm.NewClient(cfg, botCache, log)
 		provider = lastfmClient
-
-		tempDir := filepath.Join(os.TempDir(), "go-chuu-charts")
 		chartGen = charts.NewGenerator(log, tempDir, lastfmClient)
-		if err := chartGen.EnsureTempDir(); err != nil {
-			return fmt.Errorf("failed to create temp directory: %w", err)
-		}
+	}
+	if err := chartGen.EnsureTempDir(); err != nil {
+		return fmt.Errorf("failed to create temp directory: %w", err)
 	}
 
 	// Create Ollama client (optional — only if OLLAMA_URL is set)
@@ -201,7 +202,7 @@ func dispatch(ctx context.Context, cmd *types.Command, lf music.Provider, chartG
 
 func handleChart(ctx context.Context, cmd *types.Command, chartGen *charts.Generator) error {
 	if chartGen == nil {
-		return fmt.Errorf("!chart isn't available with ListenBrainz yet")
+		return fmt.Errorf("!chart isn't available")
 	}
 	fileUpload, err := chartGen.GenerateAlbumChart(ctx, cmd.User, cmd.Period, cmd.ChartSize)
 	if err != nil {

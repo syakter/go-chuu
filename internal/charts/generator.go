@@ -24,15 +24,22 @@ import (
 	"github.com/syakter/go-chuu/internal/types"
 )
 
+// AlbumSource supplies a user's top albums, with cover image URLs, for a chart. Albums
+// without an image are drawn as a grey tile with their name.
+type AlbumSource interface {
+	ChartAlbums(ctx context.Context, username, period string, limit int) ([]types.Album, error)
+}
+
 // Generator handles chart generation
 type Generator struct {
 	logger       *slog.Logger
 	tempDir      string
 	httpClient   *http.Client
 	lastfmClient *lastfm.Client
+	source       AlbumSource // when set, used instead of lastfmClient
 }
 
-// NewGenerator creates a new chart generator
+// NewGenerator creates a chart generator that reads albums and images from Last.fm.
 func NewGenerator(logger *slog.Logger, tempDir string, lastfmClient *lastfm.Client) *Generator {
 	return &Generator{
 		logger:  logger,
@@ -42,6 +49,14 @@ func NewGenerator(logger *slog.Logger, tempDir string, lastfmClient *lastfm.Clie
 		},
 		lastfmClient: lastfmClient,
 	}
+}
+
+// NewGeneratorFromSource creates a chart generator that reads albums from any AlbumSource,
+// such as the ListenBrainz client.
+func NewGeneratorFromSource(logger *slog.Logger, tempDir string, source AlbumSource) *Generator {
+	g := NewGenerator(logger, tempDir, nil)
+	g.source = source
+	return g
 }
 
 // GenerateAlbumChart generates an NxN album chart (size 2-10, default 3)
@@ -91,8 +106,12 @@ func (g *Generator) GenerateAlbumChart(ctx context.Context, username, period str
 	}, nil
 }
 
-// fetchAlbumData fetches album data from the Last.fm API
+// fetchAlbumData fetches album data from the configured source, or the Last.fm API
 func (g *Generator) fetchAlbumData(ctx context.Context, username, period string, size int) ([]types.Album, error) {
+	if g.source != nil {
+		return g.source.ChartAlbums(ctx, username, period, size*size)
+	}
+
 	// Handle 24h period differently - use recent tracks instead of top albums
 	if period == "24h" {
 		return g.fetchAlbumsFromRecentTracks(ctx, username, size)
