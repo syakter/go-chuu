@@ -49,4 +49,5 @@ jobs:
         run: make build
 
       - name: Install and restart
-        run: sudo /usr/local/sbin/go-chuu-deploy "$GITHUB_WORKSPACE/go-chuu"
+        # Also copies MUSIC_PROVIDER and USERS from .env.example into the server's .env
+        run: sudo /usr/local/sbin/go-chuu-deploy "$GITHUB_WORKSPACE/go-chuu" "$GITHUB_WORKSPACE/.env.example"
