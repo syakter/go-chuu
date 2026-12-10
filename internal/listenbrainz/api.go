@@ -19,7 +19,8 @@ import (
 )
 
 const (
-	defaultBaseURL = "https://api.listenbrainz.org"
+	defaultBaseURL  = "https://api.listenbrainz.org"
+	coverArtBaseURL = "https://coverartarchive.org"
 
 	// maxRetries is how many times a rate-limited (429) or temporarily failing (502-504)
 	// request is retried before giving up.
@@ -221,6 +222,7 @@ type MBIDMapping struct {
 	RecordingMBID  string   `json:"recording_mbid"`
 	ReleaseMBID    string   `json:"release_mbid"`
 	CAAReleaseMBID string   `json:"caa_release_mbid"`
+	CAAID          int64    `json:"caa_id"`
 }
 
 // TrackMetadata is the track part of a listen.
@@ -237,6 +239,23 @@ func (t TrackMetadata) ArtistMBID() string {
 		return t.MBIDMapping.ArtistMBIDs[0]
 	}
 	return ""
+}
+
+// CoverURL returns the listen's release cover from the Cover Art Archive, or "" when the
+// listen isn't mapped to a release that has cover art.
+func (t TrackMetadata) CoverURL() string {
+	if t.MBIDMapping == nil {
+		return ""
+	}
+	return CoverURL(t.MBIDMapping.CAAReleaseMBID, t.MBIDMapping.CAAID)
+}
+
+// CoverURL builds a 500px Cover Art Archive image URL, or "" when either part is missing.
+func CoverURL(caaReleaseMBID string, caaID int64) string {
+	if caaReleaseMBID == "" || caaID == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%s/release/%s/%d-500.jpg", coverArtBaseURL, url.PathEscape(caaReleaseMBID), caaID)
 }
 
 // Listen is one play.
@@ -292,6 +311,7 @@ type StatRelease struct {
 	ArtistName     string `json:"artist_name"`
 	ReleaseMBID    string `json:"release_mbid"`
 	CAAReleaseMBID string `json:"caa_release_mbid"`
+	CAAID          int64  `json:"caa_id"`
 	ListenCount    int    `json:"listen_count"`
 }
 

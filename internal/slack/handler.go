@@ -28,8 +28,8 @@ type Handler struct {
 	api          *slack.Client
 	client       *socketmode.Client
 	provider     music.Provider
-	lastfmClient *lastfm.Client    // nil unless the provider is Last.fm; needed by !profile
-	chartGen     *charts.Generator // nil unless the provider is Last.fm
+	lastfmClient *lastfm.Client // nil unless the provider is Last.fm; needed by !profile
+	chartGen     *charts.Generator
 	parser       *commands.Parser
 	config       *config.Config
 	logger       *slog.Logger

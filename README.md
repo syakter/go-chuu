@@ -105,7 +105,10 @@ Set `MUSIC_PROVIDER=listenbrainz` to read listening data from [ListenBrainz](htt
 
 Differences from Last.fm:
 
-- `!chart` and `!profile` aren't available yet; they still use Last.fm-only APIs.
+- `!profile` isn't available yet; it still uses Last.fm-only APIs.
+- `!chart` covers come from the [Cover Art Archive](https://coverartarchive.org). Albums ListenBrainz
+  hasn't matched to MusicBrainz yet (often listens from the last few hours) show as a grey tile with
+  their name.
 - `24h` and `7d` are rolling windows computed from each user's listens, so they're live.
 - Longer periods use ListenBrainz's statistics for the last *complete* calendar range (`1m` = last
   month, `3m` = last quarter, `6m` = last half-year, `1y` = last year). ListenBrainz recomputes these

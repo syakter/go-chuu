@@ -530,3 +530,54 @@ func TestGetTopAlbumsAcrossUsers(t *testing.T) {
 		t.Errorf("got %+v", got)
 	}
 }
+
+func TestChartAlbums_CoversFromStats(t *testing.T) {
+	c, _, _ := newTestClient(t, []string{"alice"}, map[string]http.HandlerFunc{
+		"/1/stats/user/alice/releases": jsonHandler(map[string]any{"payload": map[string]any{
+			"releases": []map[string]any{
+				{"artist_name": "Björk", "release_name": "Homogenic", "listen_count": 20,
+					"caa_release_mbid": "rel-1", "caa_id": 123},
+				{"artist_name": "Mastodon", "release_name": "Leviathan", "listen_count": 10},
+			},
+		}}),
+	})
+
+	got, err := c.ChartAlbums(context.Background(), "alice", "1m", 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []types.Album{
+		{Artist: "Björk", Name: "Homogenic", Image: "https://coverartarchive.org/release/rel-1/123-500.jpg"},
+		{Artist: "Mastodon", Name: "Leviathan"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+}
+
+func TestChartAlbums_RollingWindowTakesCoverFromAnyMappedListen(t *testing.T) {
+	mapped := listen("Twentythree", "Turn Up", "Turn Up", testNow.Add(-2*time.Hour))
+	mapped["track_metadata"].(map[string]any)["mbid_mapping"] = map[string]any{
+		"caa_release_mbid": "rel-2", "caa_id": 456,
+	}
+	c, _, _ := newTestClient(t, []string{"alice"}, map[string]http.HandlerFunc{
+		"/1/user/alice/listens": jsonHandler(listensPayload(
+			// The newest listen isn't mapped to MusicBrainz yet; an older one of the same album is.
+			listen("twentythree", "Turn Up", "Turn Up", testNow.Add(-time.Hour)),
+			mapped,
+			listen("The Weeknd", "Out of Time", "Dawn FM", testNow.Add(-3*time.Hour)),
+		)),
+	})
+
+	got, err := c.ChartAlbums(context.Background(), "alice", "24h", 9)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []types.Album{
+		{Artist: "twentythree", Name: "Turn Up", Image: "https://coverartarchive.org/release/rel-2/456-500.jpg"},
+		{Artist: "The Weeknd", Name: "Dawn FM"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+}

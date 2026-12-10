@@ -87,22 +87,22 @@ func run() error {
 		logger.Info("Cache disabled")
 	}
 
-	// Create the music provider. Charts still need Last.fm's album images, so the chart
-	// generator only exists when Last.fm is the provider.
+	// Create the music provider and the chart generator that reads albums from it.
+	tempDir := filepath.Join(os.TempDir(), "go-chuu-charts")
 	var provider music.Provider
 	var chartGen *charts.Generator
 	switch cfg.MusicProvider {
 	case config.ProviderListenBrainz:
-		provider = listenbrainz.NewClient(cfg, botCache, logger)
+		lbClient := listenbrainz.NewClient(cfg, botCache, logger)
+		provider = lbClient
+		chartGen = charts.NewGeneratorFromSource(logger, tempDir, lbClient)
 	default:
 		lastfmClient := lastfm.NewClient(cfg, botCache, logger)
 		provider = lastfmClient
-
-		tempDir := filepath.Join(os.TempDir(), "go-chuu-charts")
 		chartGen = charts.NewGenerator(logger, tempDir, lastfmClient)
-		if err := chartGen.EnsureTempDir(); err != nil {
-			return fmt.Errorf("failed to create temp directory: %w", err)
-		}
+	}
+	if err := chartGen.EnsureTempDir(); err != nil {
+		return fmt.Errorf("failed to create temp directory: %w", err)
 	}
 	logger.Info("Music provider selected", "provider", cfg.MusicProvider)
 

@@ -70,6 +70,7 @@ type entry struct {
 	Artist string `json:"a"`
 	Name   string `json:"n,omitempty"` // album or track title; empty for artists
 	MBID   string `json:"m,omitempty"` // artist MBID, for artist entries
+	Cover  string `json:"i,omitempty"` // cover image URL, for release entries
 	Count  int    `json:"c"`
 }
 
@@ -113,6 +114,7 @@ type listenRec struct {
 	Track      string `json:"t"`
 	Release    string `json:"r,omitempty"`
 	ArtistMBID string `json:"m,omitempty"`
+	Cover      string `json:"i,omitempty"`
 }
 
 type listenRecs []listenRec
@@ -204,6 +206,7 @@ func (c *Client) listensSince(ctx context.Context, user string, window time.Dura
 					Track:      md.TrackName,
 					Release:    md.ReleaseName,
 					ArtistMBID: md.ArtistMBID(),
+					Cover:      md.CoverURL(),
 				})
 			}
 			if len(p.Listens) < MaxListensCount {
@@ -232,6 +235,7 @@ func aggregate(listens listenRecs, entity string) entryList {
 				continue
 			}
 			e.Name = l.Release
+			e.Cover = l.Cover
 		case EntityRecordings:
 			e.Name = l.Track
 		}
@@ -244,6 +248,9 @@ func aggregate(listens listenRecs, entity string) entryList {
 			out[i].Count++
 			if out[i].MBID == "" {
 				out[i].MBID = e.MBID
+			}
+			if out[i].Cover == "" {
+				out[i].Cover = e.Cover
 			}
 			continue
 		}
@@ -311,7 +318,12 @@ func statsEntries(p *StatsPayload, entity string) entryList {
 		}
 	case EntityReleases:
 		for _, r := range p.Releases {
-			out = append(out, entry{Artist: r.ArtistName, Name: r.ReleaseName, Count: r.ListenCount})
+			out = append(out, entry{
+				Artist: r.ArtistName,
+				Name:   r.ReleaseName,
+				Cover:  CoverURL(r.CAAReleaseMBID, r.CAAID),
+				Count:  r.ListenCount,
+			})
 		}
 	case EntityRecordings:
 		for _, r := range p.Recordings {
@@ -383,6 +395,20 @@ func (c *Client) topLabels(ctx context.Context, username, entity, period string,
 		return nil, userError("get top "+entity, username, err)
 	}
 	return list.labels(limit), nil
+}
+
+// ChartAlbums returns a user's most-played albums for a period, with Cover Art Archive images
+// where ListenBrainz has mapped the album to MusicBrainz. It feeds the !chart grid.
+func (c *Client) ChartAlbums(ctx context.Context, username, period string, limit int) ([]types.Album, error) {
+	list, err := c.topEntries(ctx, username, EntityReleases, period, limit)
+	if err != nil {
+		return nil, userError("get top albums", username, err)
+	}
+	albums := make([]types.Album, 0, len(list))
+	for _, e := range list {
+		albums = append(albums, types.Album{Name: e.Name, Artist: e.Artist, Image: e.Cover})
+	}
+	return albums, nil
 }
 
 // GetUserTopTracks returns a user's top tracks as "Artist - Track".
