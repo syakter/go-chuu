@@ -630,3 +630,41 @@ func TestFans_FallBackToListensWithoutStats(t *testing.T) {
 		t.Errorf("Future: got %v, want %v", got, want)
 	}
 }
+
+func TestBrowserCheckIsRetried(t *testing.T) {
+	calls := 0
+	c, _, sleeps := newTestClient(t, []string{"alice"}, map[string]http.HandlerFunc{
+		"/1/user/alice/listens": func(w http.ResponseWriter, r *http.Request) {
+			calls++
+			if calls <= 2 {
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				io.WriteString(w, "<!DOCTYPE html><html><head><title>Verifying your browser</title>")
+				return
+			}
+			jsonHandler(listensPayload(listen("Björk", "Jóga", "Homogenic", testNow.Add(-time.Minute))))(w, r)
+		},
+	})
+
+	got, err := c.GetUserRecentTracks(context.Background(), "alice", 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || calls != 3 {
+		t.Errorf("got %v after %d calls, want 1 track after 3 calls", got, calls)
+	}
+	if len(sleeps.waits) != 2 {
+		t.Errorf("paused %d times, want 2", len(sleeps.waits))
+	}
+}
+
+func TestBrowserCheckGivesUp(t *testing.T) {
+	c, _, _ := newTestClient(t, []string{"alice"}, map[string]http.HandlerFunc{
+		"/1/user/alice/listens": func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/html")
+			io.WriteString(w, "<html>Verifying your browser</html>")
+		},
+	})
+	if _, err := c.GetUserRecentTracks(context.Background(), "alice", 5); err == nil {
+		t.Fatal("expected an error when the browser check never clears")
+	}
+}
