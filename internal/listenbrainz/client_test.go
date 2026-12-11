@@ -581,3 +581,52 @@ func TestChartAlbums_RollingWindowTakesCoverFromAnyMappedListen(t *testing.T) {
 		t.Errorf("got %+v, want %+v", got, want)
 	}
 }
+
+// credited returns a Spotify-style listen whose credit lists several artists.
+func credited(credit string, artists []string, track, release string, at time.Time) map[string]any {
+	l := listen(credit, track, release, at)
+	l["track_metadata"].(map[string]any)["additional_info"] = map[string]any{"artist_names": artists}
+	return l
+}
+
+func TestFans_FallBackToListensWithoutStats(t *testing.T) {
+	noStats := func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) }
+	c, _, _ := newTestClient(t, []string{"alice", "bob"}, map[string]http.HandlerFunc{
+		"/1/stats/user/alice/artists":    noStats,
+		"/1/stats/user/alice/recordings": noStats,
+		"/1/user/alice/listens": jsonHandler(listensPayload(
+			listen("1100 Himself", "Big Steppa", "Steppa", testNow.Add(-time.Hour)),
+			listen("1100 Himself", "Big Steppa", "Steppa", testNow.Add(-2*time.Hour)),
+			credited("1100 Himself, PayQtheloot", []string{"1100 Himself", "PayQtheloot"}, "Joint", "Joint", testNow.Add(-3*time.Hour)),
+			listen("Future", "Mask Off", "FUTURE", testNow.Add(-400*24*time.Hour)), // old listens count too
+		)),
+		"/1/stats/user/bob/artists": jsonHandler(artistStats([2]any{"Future", 9})),
+	})
+
+	got, err := c.GetArtistScrobbles(context.Background(), "1100 himself")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []types.UserCount{{Username: "alice", Playcount: 3}, {Username: "bob", Playcount: 0}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("artist: got %v, want %v", got, want)
+	}
+
+	// A co-credited track is found under either artist.
+	got, err = c.GetTrackScrobbles(context.Background(), "PayQtheloot", "Joint")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got[0].Username != "alice" || got[0].Playcount != 1 {
+		t.Errorf("track: got %v, want alice with 1", got)
+	}
+
+	got, err = c.GetArtistScrobbles(context.Background(), "Future")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want = []types.UserCount{{Username: "bob", Playcount: 9}, {Username: "alice", Playcount: 1}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("Future: got %v, want %v", got, want)
+	}
+}

@@ -216,13 +216,20 @@ func errorMessage(body []byte) string {
 	return s
 }
 
+// ArtistCredit is one artist of a (possibly multi-artist) credit.
+type ArtistCredit struct {
+	ArtistCreditName string `json:"artist_credit_name"`
+	ArtistMBID       string `json:"artist_mbid"`
+}
+
 // MBIDMapping is ListenBrainz's link from a listen to MusicBrainz entities.
 type MBIDMapping struct {
-	ArtistMBIDs    []string `json:"artist_mbids"`
-	RecordingMBID  string   `json:"recording_mbid"`
-	ReleaseMBID    string   `json:"release_mbid"`
-	CAAReleaseMBID string   `json:"caa_release_mbid"`
-	CAAID          int64    `json:"caa_id"`
+	ArtistMBIDs    []string       `json:"artist_mbids"`
+	Artists        []ArtistCredit `json:"artists"`
+	RecordingMBID  string         `json:"recording_mbid"`
+	ReleaseMBID    string         `json:"release_mbid"`
+	CAAReleaseMBID string         `json:"caa_release_mbid"`
+	CAAID          int64          `json:"caa_id"`
 }
 
 // TrackMetadata is the track part of a listen.
@@ -231,6 +238,30 @@ type TrackMetadata struct {
 	TrackName   string       `json:"track_name"`
 	ReleaseName string       `json:"release_name"`
 	MBIDMapping *MBIDMapping `json:"mbid_mapping"`
+	// AdditionalInfo carries what the submitting client knew; Spotify listens list each
+	// credited artist in artist_names.
+	AdditionalInfo struct {
+		ArtistNames []string `json:"artist_names"`
+	} `json:"additional_info"`
+}
+
+// Credits returns each credited artist of the listen, so "A, B" counts towards A and B. It
+// prefers the MusicBrainz mapping, then the client's artist list, then the credit string.
+func (t TrackMetadata) Credits() []ArtistCredit {
+	if t.MBIDMapping != nil && len(t.MBIDMapping.Artists) > 0 {
+		return t.MBIDMapping.Artists
+	}
+	if names := t.AdditionalInfo.ArtistNames; len(names) > 0 {
+		out := make([]ArtistCredit, 0, len(names))
+		for _, n := range names {
+			out = append(out, ArtistCredit{ArtistCreditName: n})
+		}
+		return out
+	}
+	if t.ArtistName == "" {
+		return nil
+	}
+	return []ArtistCredit{{ArtistCreditName: t.ArtistName, ArtistMBID: t.ArtistMBID()}}
 }
 
 // ArtistMBID returns the first mapped artist MBID, or "".
@@ -307,20 +338,22 @@ type StatArtist struct {
 }
 
 type StatRelease struct {
-	ReleaseName    string `json:"release_name"`
-	ArtistName     string `json:"artist_name"`
-	ReleaseMBID    string `json:"release_mbid"`
-	CAAReleaseMBID string `json:"caa_release_mbid"`
-	CAAID          int64  `json:"caa_id"`
-	ListenCount    int    `json:"listen_count"`
+	ReleaseName    string         `json:"release_name"`
+	ArtistName     string         `json:"artist_name"`
+	ReleaseMBID    string         `json:"release_mbid"`
+	CAAReleaseMBID string         `json:"caa_release_mbid"`
+	CAAID          int64          `json:"caa_id"`
+	Artists        []ArtistCredit `json:"artists"`
+	ListenCount    int            `json:"listen_count"`
 }
 
 type StatRecording struct {
-	TrackName     string `json:"track_name"`
-	ArtistName    string `json:"artist_name"`
-	ReleaseName   string `json:"release_name"`
-	RecordingMBID string `json:"recording_mbid"`
-	ListenCount   int    `json:"listen_count"`
+	TrackName     string         `json:"track_name"`
+	ArtistName    string         `json:"artist_name"`
+	ReleaseName   string         `json:"release_name"`
+	RecordingMBID string         `json:"recording_mbid"`
+	Artists       []ArtistCredit `json:"artists"`
+	ListenCount   int            `json:"listen_count"`
 }
 
 // StatsPayload is the payload of /1/stats/user/{user}/{artists|releases|recordings}. Only the

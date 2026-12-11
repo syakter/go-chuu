@@ -110,6 +110,9 @@ Differences from Last.fm:
   hasn't matched to MusicBrainz yet (often listens from the last few hours) show as a grey tile with
   their name.
 - `24h` and `7d` are rolling windows computed from each user's listens, so they're live.
+- Until ListenBrainz has computed a user's statistics (it can take days for a new account), all-time
+  lookups such as artist/album/track searches count that user's latest 10,000 listens instead.
+- Listens credited to several artists ("A, B") count towards each of them.
 - Longer periods use ListenBrainz's statistics for the last *complete* calendar range (`1m` = last
   month, `3m` = last quarter, `6m` = last half-year, `1y` = last year). ListenBrainz recomputes these
   about once a day, so they can lag by up to a day.
