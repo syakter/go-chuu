@@ -132,6 +132,12 @@ func run() error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
+	// With ListenBrainz, keep every user's full listen history counted in the background, saved
+	// next to the binary so a restart resumes where it left off.
+	if lbClient, ok := provider.(*listenbrainz.Client); ok {
+		lbClient.StartIndex(ctx, filepath.Join(filepath.Dir(envPath), "listenbrainz-index.json.gz"))
+	}
+
 	// Handle shutdown signals
 	sigChan := make(chan os.Signal, 1)
 	// Use os.Interrupt for cross-platform compatibility (Ctrl+C on Windows, SIGINT on Unix)
