@@ -668,3 +668,39 @@ func TestBrowserCheckGivesUp(t *testing.T) {
 		t.Fatal("expected an error when the browser check never clears")
 	}
 }
+
+func TestFans_BlockedSaysSoInsteadOfZero(t *testing.T) {
+	blocked := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		io.WriteString(w, "<html>Verifying your browser</html>")
+	}
+	c, _, _ := newTestClient(t, []string{"alice", "bob"}, map[string]http.HandlerFunc{
+		"/1/stats/user/alice/artists": jsonHandler(artistStats([2]any{"Radiohead", 50})),
+		"/1/stats/user/bob/artists":   blocked,
+	})
+
+	_, err := c.GetArtistScrobbles(context.Background(), "Radiohead")
+	if err == nil {
+		t.Fatal("expected an error when a user's requests are blocked")
+	}
+	if !apperrors.IsType(err, apperrors.ErrorTypeBlocked) {
+		t.Fatalf("got %v, want a blocked error", err)
+	}
+	if msg := apperrors.GetUserFriendlyMessage(err); !strings.Contains(msg, "blocking") {
+		t.Errorf("user message = %q, want it to say ListenBrainz is blocking", msg)
+	}
+}
+
+func TestFans_CurlyApostropheMatchesStraight(t *testing.T) {
+	c, _, _ := newTestClient(t, []string{"alice"}, map[string]http.HandlerFunc{
+		"/1/stats/user/alice/artists": jsonHandler(artistStats([2]any{"pz'", 11})),
+	})
+
+	got, err := c.GetArtistScrobbles(context.Background(), "pz’")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got[0].Playcount != 11 {
+		t.Errorf("got %v, want alice with 11", got)
+	}
+}

@@ -17,6 +17,9 @@ const (
 	ErrorTypeInternal     ErrorType = "internal"
 	ErrorTypeUnauthorized ErrorType = "unauthorized"
 	ErrorTypeTimeout      ErrorType = "timeout"
+	// ErrorTypeBlocked means the music service is refusing the bot's requests for now; its
+	// message is shown to the user as is.
+	ErrorTypeBlocked ErrorType = "blocked"
 )
 
 // AppError represents application-specific errors
@@ -116,6 +119,16 @@ func NewTimeoutError(message string, cause error) *AppError {
 	}
 }
 
+// NewBlockedError creates an error for a music service that is refusing the bot's requests.
+// message is shown to the user.
+func NewBlockedError(message string, cause error) *AppError {
+	return &AppError{
+		Type:    ErrorTypeBlocked,
+		Message: message,
+		Cause:   cause,
+	}
+}
+
 // GetUserFriendlyMessage returns a user-friendly error message
 func GetUserFriendlyMessage(err error) string {
 	if appErr, ok := err.(*AppError); ok {
@@ -134,6 +147,8 @@ func GetUserFriendlyMessage(err error) string {
 			return "The request took too long. Please try again."
 		case ErrorTypeUnauthorized:
 			return "I don't have permission to access that information."
+		case ErrorTypeBlocked:
+			return appErr.Message
 		default:
 			return "Something went wrong. Please try again later."
 		}

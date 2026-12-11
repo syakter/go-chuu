@@ -52,6 +52,9 @@ const (
 // statistics for that range yet (stats are computed about once a day).
 var ErrNoData = errors.New("listenbrainz: no data for this range yet")
 
+// ErrBlocked is returned when ListenBrainz's gateway keeps answering with its browser check.
+var ErrBlocked = errors.New("listenbrainz: requests blocked by the browser check")
+
 // APIError is a non-success HTTP response from ListenBrainz.
 type APIError struct {
 	Status  int
@@ -200,7 +203,7 @@ func (a *API) get(ctx context.Context, path string, query url.Values, out any) e
 		if isChallenge(resp.Header, body) {
 			challenges++
 			if challenges > maxChallengeRetries {
-				return &APIError{Status: resp.StatusCode, Message: "blocked by ListenBrainz's browser check"}
+				return ErrBlocked
 			}
 			a.logger.Debug("ListenBrainz browser check, pausing", "path", path, "attempt", challenges)
 			a.pauseFor(challengeWait)
@@ -319,6 +322,7 @@ func CoverURL(caaReleaseMBID string, caaID int64) string {
 // Listen is one play.
 type Listen struct {
 	ListenedAt    int64         `json:"listened_at"`
+	RecordingMSID string        `json:"recording_msid"`
 	TrackMetadata TrackMetadata `json:"track_metadata"`
 }
 
@@ -337,6 +341,20 @@ func (a *API) Listens(ctx context.Context, user string, count int, maxTs int64) 
 	if maxTs > 0 {
 		q.Set("max_ts", strconv.FormatInt(maxTs, 10))
 	}
+	var r struct {
+		Payload ListensPayload `json:"payload"`
+	}
+	if err := a.get(ctx, "/1/user/"+url.PathEscape(user)+"/listens", q, &r); err != nil {
+		return nil, err
+	}
+	return &r.Payload, nil
+}
+
+// ListensAfter returns up to count of the user's listens made strictly after minTs: the ones
+// immediately following it, sorted newest first. Paging forward means passing the newest
+// listened_at of the previous page as minTs.
+func (a *API) ListensAfter(ctx context.Context, user string, count int, minTs int64) (*ListensPayload, error) {
+	q := url.Values{"count": {strconv.Itoa(count)}, "min_ts": {strconv.FormatInt(minTs, 10)}}
 	var r struct {
 		Payload ListensPayload `json:"payload"`
 	}

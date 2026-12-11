@@ -110,8 +110,12 @@ Differences from Last.fm:
   hasn't matched to MusicBrainz yet (often listens from the last few hours) show as a grey tile with
   their name.
 - `24h` and `7d` are rolling windows computed from each user's listens, so they're live.
-- Until ListenBrainz has computed a user's statistics (it can take days for a new account), all-time
-  lookups such as artist/album/track searches count that user's latest 5,000 listens instead.
+- The bot reads every user's full listen history in the background and keeps it up to date, saved in
+  `listenbrainz-index.json.gz` next to the binary. All-time lookups (artist/album/track searches,
+  recommendations) use it, so counts are exact and include artists outside a user's top 1,000. The
+  first read takes about 4 seconds per 1,000 listens per user; until a user's history is finished,
+  lookups use ListenBrainz's statistics or, without those, the listens read so far (at least the
+  latest 5,000).
 - Listens credited to several artists ("A, B") count towards each of them.
 - Longer periods use ListenBrainz's statistics for the last *complete* calendar range (`1m` = last
   month, `3m` = last quarter, `6m` = last half-year, `1y` = last year). ListenBrainz recomputes these

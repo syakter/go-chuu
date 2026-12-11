@@ -56,6 +56,7 @@ type Client struct {
 	logger    *slog.Logger
 	semaphore chan struct{}
 	now       func() time.Time
+	index     *Index // nil until StartIndex; holds full listen histories
 }
 
 // NewClient creates a ListenBrainz-backed provider for the configured users.
@@ -152,18 +153,42 @@ type listenRec struct {
 	Credits    []ArtistCredit `json:"cr,omitempty"`
 }
 
+// newListenRec keeps the parts of a listen that the aggregations need.
+func newListenRec(l Listen) listenRec {
+	md := l.TrackMetadata
+	return listenRec{
+		Artist:     md.ArtistName,
+		Track:      md.TrackName,
+		Release:    md.ReleaseName,
+		ArtistMBID: md.ArtistMBID(),
+		Cover:      md.CoverURL(),
+		Credits:    md.Credits(),
+	}
+}
+
 type listenRecs []listenRec
 
 func (l listenRecs) MarshalJSON() ([]byte, error) { return json.Marshal([]listenRec(l)) }
 
-// normalize makes names comparable: Slack sends "&" as "&amp;", and users don't match case.
+// smartQuotes maps the curly quotes that phones and Slack substitute while typing ("pz’") to
+// the straight ones music metadata usually uses ("pz'").
+var smartQuotes = strings.NewReplacer("\u2019", "'", "\u2018", "'", "\u201C", `"`, "\u201D", `"`)
+
+// normalize makes names comparable: Slack sends "&" as "&amp;" and may curl quotes, and users
+// don't match case.
 func normalize(s string) string {
-	return strings.ToLower(strings.TrimSpace(html.UnescapeString(s)))
+	return strings.ToLower(strings.TrimSpace(smartQuotes.Replace(html.UnescapeString(s))))
 }
+
+// blockedMessage is what the user sees when ListenBrainz's browser check won't clear, instead
+// of a list where every blocked user shows 0.
+const blockedMessage = "ListenBrainz is temporarily blocking my requests, so I can't get the scrobbles right now. Please try again in a minute."
 
 // userError turns an API failure for one user into the bot's error types.
 func userError(action, user string, err error) error {
 	switch {
+	case errors.Is(err, ErrBlocked):
+		return apperrors.NewBlockedError(blockedMessage, err)
 	case IsNotFound(err):
 		return apperrors.NewNotFoundError(fmt.Sprintf("ListenBrainz user %s not found", user))
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
@@ -175,11 +200,12 @@ func userError(action, user string, err error) error {
 
 // eachUser runs fn for every configured user except skip, with at most MaxConcurrentRequests in
 // flight. A failing user is logged and left out, matching the Last.fm client's resilience; it
-// only returns an error when the context ends.
+// only returns an error when the context ends or ListenBrainz blocked a user's requests.
 func (c *Client) eachUser(ctx context.Context, skip, op string, fn func(user string) error) error {
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	failed, total := 0, 0
+	blocked := false
 
 	for _, user := range c.config.Users {
 		if skip != "" && strings.EqualFold(user, skip) {
@@ -199,6 +225,9 @@ func (c *Client) eachUser(ctx context.Context, skip, op string, fn func(user str
 				c.logger.Warn("ListenBrainz request failed", "op", op, "user", user, "error", err)
 				mu.Lock()
 				failed++
+				if errors.Is(err, ErrBlocked) {
+					blocked = true
+				}
 				mu.Unlock()
 			}
 		}(user)
@@ -207,6 +236,10 @@ func (c *Client) eachUser(ctx context.Context, skip, op string, fn func(user str
 
 	if ctx.Err() != nil {
 		return apperrors.NewTimeoutError("request cancelled", ctx.Err())
+	}
+	// Leaving blocked users out would make the results wrong (everyone at 0), so say so instead.
+	if blocked {
+		return apperrors.NewBlockedError(blockedMessage, ErrBlocked)
 	}
 	if total > 0 && failed == total {
 		c.logger.Warn("All users failed", "op", op, "errors", failed)
@@ -247,15 +280,7 @@ func (c *Client) listensWithin(ctx context.Context, user string, window time.Dur
 				if l.ListenedAt < since {
 					return out, nil
 				}
-				md := l.TrackMetadata
-				out = append(out, listenRec{
-					Artist:     md.ArtistName,
-					Track:      md.TrackName,
-					Release:    md.ReleaseName,
-					ArtistMBID: md.ArtistMBID(),
-					Cover:      md.CoverURL(),
-					Credits:    md.Credits(),
-				})
+				out = append(out, newListenRec(l))
 			}
 			if len(p.Listens) < MaxListensCount {
 				return out, nil
@@ -272,58 +297,84 @@ func (c *Client) listensWithin(ctx context.Context, user string, window time.Dur
 
 // aggregate counts listens per artist, release or recording, most-played first.
 func aggregate(listens listenRecs, entity string) entryList {
-	index := make(map[string]int)
-	var out entryList
+	t := newTally(nil)
+	for _, l := range listens {
+		t.addListen(l, entity)
+	}
+	sortEntries(t.list)
+	return t.list
+}
 
-	add := func(e entry) {
-		key := normalize(e.Artist) + "\x00" + normalize(e.Name)
-		if i, ok := index[key]; ok {
-			out[i].Count++
-			if out[i].MBID == "" {
-				out[i].MBID = e.MBID
+// tally counts listens per artist, release or recording as they are added.
+type tally struct {
+	index map[string]int // entry key -> position in list
+	list  entryList
+}
+
+// newTally starts a tally, optionally from previously counted entries.
+func newTally(list entryList) *tally {
+	t := &tally{index: make(map[string]int, len(list)), list: list}
+	for i, e := range list {
+		t.index[e.key()] = i
+	}
+	return t
+}
+
+func (e entry) key() string { return normalize(e.Artist) + "\x00" + normalize(e.Name) }
+
+func (t *tally) add(e entry) {
+	if i, ok := t.index[e.key()]; ok {
+		t.list[i].Count++
+		if t.list[i].MBID == "" {
+			t.list[i].MBID = e.MBID
+		}
+		if t.list[i].Cover == "" {
+			t.list[i].Cover = e.Cover
+		}
+		return
+	}
+	e.Count = 1
+	t.index[e.key()] = len(t.list)
+	t.list = append(t.list, e)
+}
+
+// addListen counts one listen towards the entity's entries.
+func (t *tally) addListen(l listenRec, entity string) {
+	if entity == EntityArtists {
+		// Each credited artist gets the listen, as in ListenBrainz's own artist statistics.
+		credits := l.Credits
+		if len(credits) == 0 {
+			credits = []ArtistCredit{{ArtistCreditName: l.Artist, ArtistMBID: l.ArtistMBID}}
+		}
+		for _, c := range credits {
+			if c.ArtistCreditName != "" {
+				t.add(entry{Artist: c.ArtistCreditName, MBID: c.ArtistMBID})
 			}
-			if out[i].Cover == "" {
-				out[i].Cover = e.Cover
-			}
+		}
+		return
+	}
+
+	e := entry{Artist: l.Artist, Credits: creditNames(l.Credits)}
+	switch entity {
+	case EntityReleases:
+		if l.Release == "" {
 			return
 		}
-		e.Count = 1
-		index[key] = len(out)
-		out = append(out, e)
+		e.Name = l.Release
+		e.Cover = l.Cover
+	case EntityRecordings:
+		e.Name = l.Track
 	}
-
-	for _, l := range listens {
-		if entity == EntityArtists {
-			// Each credited artist gets the listen, as in ListenBrainz's own artist statistics.
-			credits := l.Credits
-			if len(credits) == 0 {
-				credits = []ArtistCredit{{ArtistCreditName: l.Artist, ArtistMBID: l.ArtistMBID}}
-			}
-			for _, c := range credits {
-				if c.ArtistCreditName != "" {
-					add(entry{Artist: c.ArtistCreditName, MBID: c.ArtistMBID})
-				}
-			}
-			continue
-		}
-
-		e := entry{Artist: l.Artist, Credits: creditNames(l.Credits)}
-		switch entity {
-		case EntityReleases:
-			if l.Release == "" {
-				continue
-			}
-			e.Name = l.Release
-			e.Cover = l.Cover
-		case EntityRecordings:
-			e.Name = l.Track
-		}
-		if e.Artist == "" {
-			continue
-		}
-		add(e)
+	if e.Artist == "" {
+		return
 	}
+	t.add(e)
+}
 
+// sorted returns a most-played-first copy of the entries.
+func (t *tally) sorted() entryList {
+	out := make(entryList, len(t.list))
+	copy(out, t.list)
 	sortEntries(out)
 	return out
 }
@@ -341,6 +392,16 @@ func sortEntries(l entryList) {
 // limit <= 0 means everything available (up to MaxStatsCount for calendar periods).
 func (c *Client) topEntries(ctx context.Context, user, entity, periodStr string, limit int) (entryList, error) {
 	p := parsePeriod(periodStr)
+
+	// The local index is exact and up to date, so it beats ListenBrainz's all-time statistics.
+	if p.statsRange == "all_time" && c.index != nil {
+		if list, complete, _ := c.index.Entries(user, entity); complete {
+			if limit > 0 && len(list) > limit {
+				list = list[:limit]
+			}
+			return list, nil
+		}
+	}
 
 	var list entryList
 	if p.rolling > 0 {
@@ -407,12 +468,21 @@ func statsEntries(p *StatsPayload, entity string) entryList {
 // allTime returns a user's all-time top artists/releases/recordings (up to MaxStatsCount).
 // Fan lookups search these, so a play outside someone's top 1,000 counts as zero.
 //
-// New accounts have no statistics until ListenBrainz computes them, which can take days. Until
-// then this counts the user's most recent listens instead (up to historyPages pages).
+// Users whose full history the index has read get exact counts from it (see topEntries). New
+// accounts have no statistics until ListenBrainz computes them, which can take days; until then
+// this counts the user's most recent listens instead (from the index, or up to historyPages
+// pages fetched now).
 func (c *Client) allTime(ctx context.Context, user, entity string) (entryList, error) {
 	list, err := c.topEntries(ctx, user, entity, "overall", 0)
 	if err != nil || len(list) > 0 {
 		return list, err
+	}
+	// While the index is still reading a user's history, it already holds at least as many of
+	// their latest listens as a fresh fetch would.
+	if c.index != nil {
+		if list, _, listens := c.index.Entries(user, entity); listens >= historyPages*MaxListensCount {
+			return list, nil
+		}
 	}
 	listens, err := c.listenHistory(ctx, user)
 	if err != nil {
