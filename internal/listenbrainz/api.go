@@ -4,6 +4,7 @@
 package listenbrainz
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -25,6 +26,12 @@ const (
 	// maxRetries is how many times a rate-limited (429) or temporarily failing (502-504)
 	// request is retried before giving up.
 	maxRetries = 3
+
+	// MetaBrainz's gateway sometimes answers a burst of requests with an HTML "Verifying your
+	// browser" page instead of JSON, with or without a token. It clears after about 4 seconds,
+	// so all requests pause for challengeWait and retry, up to maxChallengeRetries times.
+	challengeWait       = 5 * time.Second
+	maxChallengeRetries = 5
 
 	// serverErrorWait is the pause before retrying a 502/503/504.
 	serverErrorWait = time.Second
@@ -138,6 +145,7 @@ func (a *API) get(ctx context.Context, path string, query url.Values, out any) e
 		u += "?" + query.Encode()
 	}
 
+	challenges := 0
 	for attempt := 0; ; attempt++ {
 		if err := a.waitTurn(ctx); err != nil {
 			return err
@@ -189,11 +197,30 @@ func (a *API) get(ctx context.Context, path string, query url.Values, out any) e
 		if readErr != nil {
 			return readErr
 		}
+		if isChallenge(resp.Header, body) {
+			challenges++
+			if challenges > maxChallengeRetries {
+				return &APIError{Status: resp.StatusCode, Message: "blocked by ListenBrainz's browser check"}
+			}
+			a.logger.Debug("ListenBrainz browser check, pausing", "path", path, "attempt", challenges)
+			a.pauseFor(challengeWait)
+			attempt-- // doesn't use up the rate-limit/server-error retries
+			continue
+		}
 		if err := json.Unmarshal(body, out); err != nil {
 			return fmt.Errorf("listenbrainz: invalid JSON from %s: %w", path, err)
 		}
 		return nil
 	}
+}
+
+// isChallenge reports whether a 200 response is the gateway's HTML bot check, not API JSON.
+func isChallenge(h http.Header, body []byte) bool {
+	if strings.HasPrefix(h.Get("Content-Type"), "text/html") {
+		return true
+	}
+	trimmed := bytes.TrimSpace(body)
+	return len(trimmed) > 0 && trimmed[0] == '<'
 }
 
 // isTemporary reports whether a status is a gateway/overload error worth retrying.

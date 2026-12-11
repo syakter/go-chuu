@@ -30,6 +30,11 @@ const (
 	// maxListenPages bounds how many 1,000-listen pages a rolling period may read per user.
 	maxListenPages = 10
 
+	// historyPages is how many 1,000-listen pages stand in for all-time statistics until
+	// ListenBrainz computes them. Fan lookups read this for every user in one request, so it is
+	// kept small enough to finish within the request timeout.
+	historyPages = 5
+
 	// Per-user list sizes used by the group commands, matching the Last.fm client.
 	groupTopItems = 50
 	recArtists    = 100
@@ -212,11 +217,11 @@ func (c *Client) eachUser(ctx context.Context, skip, op string, fn func(user str
 // listensSince returns a user's listens from the last window, newest first. It pages back
 // through the listens API until it passes the window start (or maxListenPages).
 func (c *Client) listensSince(ctx context.Context, user string, window time.Duration) (listenRecs, error) {
-	return c.listensWithin(ctx, user, window, c.config.CacheTTL)
+	return c.listensWithin(ctx, user, window, maxListenPages, c.config.CacheTTL)
 }
 
-// listensWithin is listensSince with a cache TTL; window 0 means no start limit.
-func (c *Client) listensWithin(ctx context.Context, user string, window, ttl time.Duration) (listenRecs, error) {
+// listensWithin is listensSince with a page limit and cache TTL; window 0 means no start limit.
+func (c *Client) listensWithin(ctx context.Context, user string, window time.Duration, pages int, ttl time.Duration) (listenRecs, error) {
 	period := window.String()
 	if window == 0 {
 		period = "history"
@@ -230,7 +235,7 @@ func (c *Client) listensWithin(ctx context.Context, user string, window, ttl tim
 		var out listenRecs
 		var maxTs int64
 
-		for page := 0; page < maxListenPages; page++ {
+		for page := 0; page < pages; page++ {
 			p, err := c.api.Listens(ctx, user, MaxListensCount, maxTs)
 			if errors.Is(err, ErrNoData) {
 				return out, nil
@@ -403,7 +408,7 @@ func statsEntries(p *StatsPayload, entity string) entryList {
 // Fan lookups search these, so a play outside someone's top 1,000 counts as zero.
 //
 // New accounts have no statistics until ListenBrainz computes them, which can take days. Until
-// then this counts the user's most recent listens instead (up to maxListenPages pages).
+// then this counts the user's most recent listens instead (up to historyPages pages).
 func (c *Client) allTime(ctx context.Context, user, entity string) (entryList, error) {
 	list, err := c.topEntries(ctx, user, entity, "overall", 0)
 	if err != nil || len(list) > 0 {
@@ -416,10 +421,10 @@ func (c *Client) allTime(ctx context.Context, user, entity string) (entryList, e
 	return aggregate(listens, entity), nil
 }
 
-// listenHistory returns a user's most recent listens, as many as maxListenPages pages hold.
+// listenHistory returns a user's most recent listens, as many as historyPages pages hold.
 // It is the stand-in for all-time statistics, cached as long as those are.
 func (c *Client) listenHistory(ctx context.Context, user string) (listenRecs, error) {
-	return c.listensWithin(ctx, user, 0, statsTTL)
+	return c.listensWithin(ctx, user, 0, historyPages, statsTTL)
 }
 
 // GetNowPlaying returns "Artist - Track" for every user who is playing something.
