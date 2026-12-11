@@ -71,7 +71,23 @@ type entry struct {
 	Name   string `json:"n,omitempty"` // album or track title; empty for artists
 	MBID   string `json:"m,omitempty"` // artist MBID, for artist entries
 	Cover  string `json:"i,omitempty"` // cover image URL, for release entries
-	Count  int    `json:"c"`
+	// Credits lists each artist of a multi-artist credit ("A, B"), for album/track entries, so
+	// lookups by one of them still match.
+	Credits []string `json:"cr,omitempty"`
+	Count   int      `json:"c"`
+}
+
+// byArtist reports whether the entry is credited to the (normalized) artist.
+func (e entry) byArtist(artist string) bool {
+	if normalize(e.Artist) == artist {
+		return true
+	}
+	for _, c := range e.Credits {
+		if normalize(c) == artist {
+			return true
+		}
+	}
+	return false
 }
 
 // label formats an entry the way the bot prints it: "Artist" or "Artist - Title".
@@ -97,24 +113,38 @@ func (l entryList) labels(limit int) []string {
 	return out
 }
 
-// find returns the listen count for artist (and title, for albums/tracks), or 0.
+// find returns the listen count for artist (and title, for albums/tracks), or 0. Albums and
+// tracks the artist is co-credited on count too.
 func (l entryList) find(artist, name string) int {
 	a, n := normalize(artist), normalize(name)
+	total := 0
 	for _, e := range l {
-		if normalize(e.Artist) == a && normalize(e.Name) == n {
-			return e.Count
+		if normalize(e.Name) == n && e.byArtist(a) {
+			total += e.Count
 		}
 	}
-	return 0
+	return total
+}
+
+func creditNames(credits []ArtistCredit) []string {
+	if len(credits) < 2 {
+		return nil // a single artist is already in entry.Artist
+	}
+	out := make([]string, 0, len(credits))
+	for _, c := range credits {
+		out = append(out, c.ArtistCreditName)
+	}
+	return out
 }
 
 // listenRec is the part of a listen the aggregations need; it is what gets cached.
 type listenRec struct {
-	Artist     string `json:"a"`
-	Track      string `json:"t"`
-	Release    string `json:"r,omitempty"`
-	ArtistMBID string `json:"m,omitempty"`
-	Cover      string `json:"i,omitempty"`
+	Artist     string         `json:"a"`
+	Track      string         `json:"t"`
+	Release    string         `json:"r,omitempty"`
+	ArtistMBID string         `json:"m,omitempty"`
+	Cover      string         `json:"i,omitempty"`
+	Credits    []ArtistCredit `json:"cr,omitempty"`
 }
 
 type listenRecs []listenRec
@@ -182,9 +212,21 @@ func (c *Client) eachUser(ctx context.Context, skip, op string, fn func(user str
 // listensSince returns a user's listens from the last window, newest first. It pages back
 // through the listens API until it passes the window start (or maxListenPages).
 func (c *Client) listensSince(ctx context.Context, user string, window time.Duration) (listenRecs, error) {
-	key := types.CacheKey{Type: "lb_listens", User: user, Period: window.String()}
-	return cache.GetOrSet(c.cache, key, c.config.CacheTTL, func() (listenRecs, error) {
-		since := c.now().Add(-window).Unix()
+	return c.listensWithin(ctx, user, window, c.config.CacheTTL)
+}
+
+// listensWithin is listensSince with a cache TTL; window 0 means no start limit.
+func (c *Client) listensWithin(ctx context.Context, user string, window, ttl time.Duration) (listenRecs, error) {
+	period := window.String()
+	if window == 0 {
+		period = "history"
+	}
+	key := types.CacheKey{Type: "lb_listens", User: user, Period: period}
+	return cache.GetOrSet(c.cache, key, ttl, func() (listenRecs, error) {
+		var since int64
+		if window > 0 {
+			since = c.now().Add(-window).Unix()
+		}
 		var out listenRecs
 		var maxTs int64
 
@@ -207,6 +249,7 @@ func (c *Client) listensSince(ctx context.Context, user string, window time.Dura
 					Release:    md.ReleaseName,
 					ArtistMBID: md.ArtistMBID(),
 					Cover:      md.CoverURL(),
+					Credits:    md.Credits(),
 				})
 			}
 			if len(p.Listens) < MaxListensCount {
@@ -215,7 +258,9 @@ func (c *Client) listensSince(ctx context.Context, user string, window time.Dura
 			maxTs = p.Listens[len(p.Listens)-1].ListenedAt
 		}
 
-		c.logger.Warn("Listen history truncated", "user", user, "window", window, "listens", len(out))
+		if window > 0 {
+			c.logger.Warn("Listen history truncated", "user", user, "window", window, "listens", len(out))
+		}
 		return out, nil
 	})
 }
@@ -225,11 +270,40 @@ func aggregate(listens listenRecs, entity string) entryList {
 	index := make(map[string]int)
 	var out entryList
 
+	add := func(e entry) {
+		key := normalize(e.Artist) + "\x00" + normalize(e.Name)
+		if i, ok := index[key]; ok {
+			out[i].Count++
+			if out[i].MBID == "" {
+				out[i].MBID = e.MBID
+			}
+			if out[i].Cover == "" {
+				out[i].Cover = e.Cover
+			}
+			return
+		}
+		e.Count = 1
+		index[key] = len(out)
+		out = append(out, e)
+	}
+
 	for _, l := range listens {
-		e := entry{Artist: l.Artist}
+		if entity == EntityArtists {
+			// Each credited artist gets the listen, as in ListenBrainz's own artist statistics.
+			credits := l.Credits
+			if len(credits) == 0 {
+				credits = []ArtistCredit{{ArtistCreditName: l.Artist, ArtistMBID: l.ArtistMBID}}
+			}
+			for _, c := range credits {
+				if c.ArtistCreditName != "" {
+					add(entry{Artist: c.ArtistCreditName, MBID: c.ArtistMBID})
+				}
+			}
+			continue
+		}
+
+		e := entry{Artist: l.Artist, Credits: creditNames(l.Credits)}
 		switch entity {
-		case EntityArtists:
-			e.MBID = l.ArtistMBID
 		case EntityReleases:
 			if l.Release == "" {
 				continue
@@ -242,21 +316,7 @@ func aggregate(listens listenRecs, entity string) entryList {
 		if e.Artist == "" {
 			continue
 		}
-
-		key := normalize(e.Artist) + "\x00" + normalize(e.Name)
-		if i, ok := index[key]; ok {
-			out[i].Count++
-			if out[i].MBID == "" {
-				out[i].MBID = e.MBID
-			}
-			if out[i].Cover == "" {
-				out[i].Cover = e.Cover
-			}
-			continue
-		}
-		e.Count = 1
-		index[key] = len(out)
-		out = append(out, e)
+		add(e)
 	}
 
 	sortEntries(out)
@@ -319,15 +379,21 @@ func statsEntries(p *StatsPayload, entity string) entryList {
 	case EntityReleases:
 		for _, r := range p.Releases {
 			out = append(out, entry{
-				Artist: r.ArtistName,
-				Name:   r.ReleaseName,
-				Cover:  CoverURL(r.CAAReleaseMBID, r.CAAID),
-				Count:  r.ListenCount,
+				Artist:  r.ArtistName,
+				Name:    r.ReleaseName,
+				Cover:   CoverURL(r.CAAReleaseMBID, r.CAAID),
+				Credits: creditNames(r.Artists),
+				Count:   r.ListenCount,
 			})
 		}
 	case EntityRecordings:
 		for _, r := range p.Recordings {
-			out = append(out, entry{Artist: r.ArtistName, Name: r.TrackName, Count: r.ListenCount})
+			out = append(out, entry{
+				Artist:  r.ArtistName,
+				Name:    r.TrackName,
+				Credits: creditNames(r.Artists),
+				Count:   r.ListenCount,
+			})
 		}
 	}
 	return out
@@ -335,8 +401,25 @@ func statsEntries(p *StatsPayload, entity string) entryList {
 
 // allTime returns a user's all-time top artists/releases/recordings (up to MaxStatsCount).
 // Fan lookups search these, so a play outside someone's top 1,000 counts as zero.
+//
+// New accounts have no statistics until ListenBrainz computes them, which can take days. Until
+// then this counts the user's most recent listens instead (up to maxListenPages pages).
 func (c *Client) allTime(ctx context.Context, user, entity string) (entryList, error) {
-	return c.topEntries(ctx, user, entity, "overall", 0)
+	list, err := c.topEntries(ctx, user, entity, "overall", 0)
+	if err != nil || len(list) > 0 {
+		return list, err
+	}
+	listens, err := c.listenHistory(ctx, user)
+	if err != nil {
+		return nil, err
+	}
+	return aggregate(listens, entity), nil
+}
+
+// listenHistory returns a user's most recent listens, as many as maxListenPages pages hold.
+// It is the stand-in for all-time statistics, cached as long as those are.
+func (c *Client) listenHistory(ctx context.Context, user string) (listenRecs, error) {
+	return c.listensWithin(ctx, user, 0, statsTTL)
 }
 
 // GetNowPlaying returns "Artist - Track" for every user who is playing something.
@@ -505,7 +588,7 @@ func (c *Client) byArtist(ctx context.Context, username, entity, artistName stri
 	want := normalize(artistName)
 	var out []string
 	for _, e := range list {
-		if normalize(e.Artist) == want {
+		if e.byArtist(want) {
 			out = append(out, e.label())
 			if limit > 0 && len(out) >= limit {
 				break
