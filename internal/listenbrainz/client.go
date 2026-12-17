@@ -341,15 +341,14 @@ func (t *tally) add(e entry) {
 // addListen counts one listen towards the entity's entries.
 func (t *tally) addListen(l listenRec, entity string) {
 	if entity == EntityArtists {
-		// Each credited artist gets the listen, as in ListenBrainz's own artist statistics.
-		credits := l.Credits
-		if len(credits) == 0 {
-			credits = []ArtistCredit{{ArtistCreditName: l.Artist, ArtistMBID: l.ArtistMBID}}
+		// Only the main (first-credited) artist gets the listen, as on Last.fm, so features
+		// ("Big Bank (feat. T.I.)") don't count towards the featured artist.
+		main := ArtistCredit{ArtistCreditName: l.Artist, ArtistMBID: l.ArtistMBID}
+		if len(l.Credits) > 0 && l.Credits[0].ArtistCreditName != "" {
+			main = l.Credits[0]
 		}
-		for _, c := range credits {
-			if c.ArtistCreditName != "" {
-				t.add(entry{Artist: c.ArtistCreditName, MBID: c.ArtistMBID})
-			}
+		if main.ArtistCreditName != "" {
+			t.add(entry{Artist: main.ArtistCreditName, MBID: main.ArtistMBID})
 		}
 		return
 	}

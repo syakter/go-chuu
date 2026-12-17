@@ -275,8 +275,8 @@ type TrackMetadata struct {
 	} `json:"additional_info"`
 }
 
-// Credits returns each credited artist of the listen, so "A, B" counts towards A and B. It
-// prefers the MusicBrainz mapping, then the client's artist list, then the credit string.
+// Credits returns each credited artist of the listen, main artist first. It prefers the
+// MusicBrainz mapping, then the client's artist list, then the credit string.
 func (t TrackMetadata) Credits() []ArtistCredit {
 	if t.MBIDMapping != nil && len(t.MBIDMapping.Artists) > 0 {
 		return t.MBIDMapping.Artists

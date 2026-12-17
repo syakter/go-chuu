@@ -116,7 +116,9 @@ Differences from Last.fm:
   first read takes about 4 seconds per 1,000 listens per user; until a user's history is finished,
   lookups use ListenBrainz's statistics or, without those, the listens read so far (at least the
   latest 5,000).
-- Listens credited to several artists ("A, B") count towards each of them.
+- Artist counts include only the main artist, as on Last.fm: a feature ("Big Bank (feat. T.I.)")
+  counts for Big K.R.I.T., not T.I. Album and track searches still find songs an artist is
+  co-credited on.
 - Longer periods use ListenBrainz's statistics for the last *complete* calendar range (`1m` = last
   month, `3m` = last quarter, `6m` = last half-year, `1y` = last year). ListenBrainz recomputes these
   about once a day, so they can lag by up to a day.
