@@ -320,7 +320,9 @@ type indexFile struct {
 	Users   []*userIndex `json:"users"`
 }
 
-const indexVersion = 1
+// indexVersion changes whenever counting changes; an older file is discarded and rebuilt.
+// 2: artists count only the main artist, not features.
+const indexVersion = 2
 
 // Save writes the index to its path atomically.
 func (x *Index) Save() error {

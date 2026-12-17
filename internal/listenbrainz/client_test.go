@@ -612,6 +612,15 @@ func TestFans_FallBackToListensWithoutStats(t *testing.T) {
 		t.Errorf("artist: got %v, want %v", got, want)
 	}
 
+	// Only the main artist's count includes a co-credited listen.
+	got, err = c.GetArtistScrobbles(context.Background(), "PayQtheloot")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got[0].Playcount != 0 || got[1].Playcount != 0 {
+		t.Errorf("featured artist: got %v, want 0 for everyone", got)
+	}
+
 	// A co-credited track is found under either artist.
 	got, err = c.GetTrackScrobbles(context.Background(), "PayQtheloot", "Joint")
 	if err != nil {
