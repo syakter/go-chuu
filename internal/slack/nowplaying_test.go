@@ -27,3 +27,13 @@ func TestFormatLastPlayed(t *testing.T) {
 		t.Errorf("timeAgo(20s) = %q", s)
 	}
 }
+
+func TestMergeNowPlaying_SpotifyWins(t *testing.T) {
+	got := mergeNowPlaying(
+		map[string]string{"odesmut": "Old - Song", "Homiealmaya": "A - B"},
+		map[string]string{"Odesmut": "Shibu - TAUBA"},
+	)
+	if len(got) != 2 || got["Odesmut"] != "Shibu - TAUBA" || got["Homiealmaya"] != "A - B" {
+		t.Errorf("got %v", got)
+	}
+}

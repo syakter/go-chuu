@@ -26,6 +26,12 @@ type Config struct {
 	// ListenBrainz configuration (optional user token; reads work without one)
 	ListenBrainzToken string `json:"-"`
 
+	// Spotify app credentials (optional): with them, !np asks Spotify directly for users who have
+	// linked their account with !spotify, instead of waiting for ListenBrainz's import.
+	SpotifyClientID     string `json:"-"`
+	SpotifyClientSecret string `json:"-"`
+	SpotifyRedirectURI  string `json:"spotify_redirect_uri"`
+
 	// Application configuration
 	Users           []string      `json:"users"`
 	LogLevel        string        `json:"log_level"`
@@ -47,6 +53,16 @@ type Config struct {
 	RecapSchedule string `json:"recap_schedule"` // "weekly", "monthly", or "" (disabled)
 	RecapWeekday  int    `json:"recap_weekday"`  // 0=Sunday … 6=Saturday (default 1=Monday)
 	RecapHour     int    `json:"recap_hour"`     // 0–23, hour of day to post (default 9)
+}
+
+// DefaultSpotifyRedirectURI is where Spotify sends people after they approve the bot. Nothing
+// listens there: the page fails to load and they paste its address back with !spotify. Spotify
+// allows plain HTTP only on a loopback IP with a port.
+const DefaultSpotifyRedirectURI = "http://127.0.0.1:8888/callback"
+
+// SpotifyEnabled reports whether Spotify app credentials are configured.
+func (c *Config) SpotifyEnabled() bool {
+	return c.SpotifyClientID != "" && c.SpotifyClientSecret != ""
 }
 
 // Music providers accepted in MUSIC_PROVIDER
@@ -86,6 +102,9 @@ func Load() (*Config, error) {
 		RecapHour:             getEnvInt("RECAP_HOUR", 9),
 		MusicProvider:         strings.ToLower(strings.TrimSpace(getEnv("MUSIC_PROVIDER", ProviderLastFM))),
 		ListenBrainzToken:     os.Getenv("LISTENBRAINZ_TOKEN"),
+		SpotifyClientID:       os.Getenv("SPOTIFY_CLIENT_ID"),
+		SpotifyClientSecret:   os.Getenv("SPOTIFY_CLIENT_SECRET"),
+		SpotifyRedirectURI:    getEnv("SPOTIFY_REDIRECT_URI", DefaultSpotifyRedirectURI),
 	}
 
 	if err := config.validateProvider(); err != nil {
@@ -144,6 +163,9 @@ func LoadForCLI() (*Config, error) {
 		RecapHour:             getEnvInt("RECAP_HOUR", 9),
 		MusicProvider:         strings.ToLower(strings.TrimSpace(getEnv("MUSIC_PROVIDER", ProviderLastFM))),
 		ListenBrainzToken:     os.Getenv("LISTENBRAINZ_TOKEN"),
+		SpotifyClientID:       os.Getenv("SPOTIFY_CLIENT_ID"),
+		SpotifyClientSecret:   os.Getenv("SPOTIFY_CLIENT_SECRET"),
+		SpotifyRedirectURI:    getEnv("SPOTIFY_REDIRECT_URI", DefaultSpotifyRedirectURI),
 	}
 
 	if err := cfg.validateProvider(); err != nil {

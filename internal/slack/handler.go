@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/slack-go/slack"
@@ -20,6 +21,7 @@ import (
 	"github.com/syakter/go-chuu/internal/music"
 	"github.com/syakter/go-chuu/internal/ollama"
 	"github.com/syakter/go-chuu/internal/profile"
+	"github.com/syakter/go-chuu/internal/spotify"
 	"github.com/syakter/go-chuu/internal/types"
 )
 
@@ -36,7 +38,11 @@ type Handler struct {
 	ollamaClient *ollama.Client // nil when Ollama is not configured
 	logRing      *logger.Ring
 	startTime    time.Time
+	spotify      *spotify.Client // nil unless Spotify app credentials are configured
 }
+
+// SetSpotify makes !np ask Spotify directly for users who have linked their account.
+func (h *Handler) SetSpotify(c *spotify.Client) { h.spotify = c }
 
 // NewHandler creates a new Slack handler
 func NewHandler(
@@ -257,6 +263,9 @@ func (h *Handler) processCommand(ctx context.Context, cmd *types.Command) *types
 	case types.CommandLogs:
 		return h.handleLogsCommand(cmd)
 
+	case types.CommandSpotify:
+		return h.handleSpotifyCommand(ctx, cmd)
+
 	default:
 		return &types.BotResponse{
 			Type:  types.ResponseTypeError,
@@ -288,14 +297,26 @@ func (h *Handler) handleChartCommand(ctx context.Context, cmd *types.Command) *t
 
 // handleNowPlayingCommand processes now playing commands
 func (h *Handler) handleNowPlayingCommand(ctx context.Context) *types.BotResponse {
+	// Spotify is live, so it's asked alongside the provider and wins where both answer.
+	var live map[string]string
+	var wg sync.WaitGroup
+	if h.spotify != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			live = h.spotify.NowPlaying(ctx, h.config.Users)
+		}()
+	}
 	nowPlaying, err := h.provider.GetNowPlaying(ctx)
-	if err != nil {
+	wg.Wait()
+	if err != nil && len(live) == 0 {
 		h.logger.Error("Failed to get now playing", "error", err)
 		return &types.BotResponse{
 			Type:  types.ResponseTypeError,
 			Error: errors.GetUserFriendlyMessage(err),
 		}
 	}
+	nowPlaying = mergeNowPlaying(nowPlaying, live)
 
 	if len(nowPlaying) == 0 {
 		return &types.BotResponse{
@@ -314,6 +335,80 @@ func (h *Handler) handleNowPlayingCommand(ctx context.Context) *types.BotRespons
 	return &types.BotResponse{
 		Type:    types.ResponseTypeText,
 		Content: content.String(),
+	}
+}
+
+// mergeNowPlaying overlays Spotify's live answers on the provider's, matching usernames
+// case-insensitively.
+func mergeNowPlaying(provider, live map[string]string) map[string]string {
+	out := make(map[string]string, len(provider)+len(live))
+	byLower := make(map[string]string, len(provider))
+	for user, track := range provider {
+		out[user] = track
+		byLower[strings.ToLower(user)] = user
+	}
+	for user, track := range live {
+		if existing, ok := byLower[strings.ToLower(user)]; ok {
+			delete(out, existing)
+		}
+		out[user] = track
+	}
+	return out
+}
+
+// handleSpotifyCommand links and unlinks users' Spotify accounts.
+func (h *Handler) handleSpotifyCommand(ctx context.Context, cmd *types.Command) *types.BotResponse {
+	text := func(s string) *types.BotResponse {
+		return &types.BotResponse{Type: types.ResponseTypeText, Content: s}
+	}
+	fail := func(s string) *types.BotResponse {
+		return &types.BotResponse{Type: types.ResponseTypeError, Error: s}
+	}
+	if h.spotify == nil {
+		return fail("Spotify isn't set up on this bot (SPOTIFY_CLIENT_ID and SPOTIFY_CLIENT_SECRET are missing).")
+	}
+
+	switch cmd.Action {
+	case "link":
+		link, err := h.spotify.AuthURL(cmd.User)
+		if err != nil {
+			h.logger.Error("Failed to create Spotify sign-in link", "error", err)
+			return fail("Couldn't create a Spotify sign-in link.")
+		}
+		return text(fmt.Sprintf("To link Spotify for %s:\n"+
+			"1. Open <%s|this Spotify sign-in link> and approve.\n"+
+			"2. Your browser then opens a page that won't load (starting with http://127.0.0.1). "+
+			"That's expected: copy its whole address.\n"+
+			"3. Send `!spotify <that address>` here within 15 minutes.", cmd.User, link))
+
+	case "complete":
+		user, err := h.spotify.CompleteLink(ctx, cmd.Link)
+		if err != nil {
+			h.logger.Warn("Failed to link Spotify", "error", err)
+			if err == spotify.ErrBadLink {
+				return fail("That doesn't look like the address Spotify sent you to. It should contain `code=`.")
+			}
+			return fail("Couldn't link Spotify: " + err.Error())
+		}
+		h.logger.Info("Linked Spotify", "user", user)
+		return text(fmt.Sprintf("Linked Spotify for %s. !np now shows what they're playing straight from Spotify.", user))
+
+	case "unlink":
+		ok, err := h.spotify.Unlink(cmd.User)
+		if err != nil {
+			h.logger.Error("Failed to save Spotify tokens", "error", err)
+		}
+		if !ok {
+			return text(fmt.Sprintf("%s doesn't have Spotify linked.", cmd.User))
+		}
+		return text(fmt.Sprintf("Unlinked Spotify for %s.", cmd.User))
+
+	default:
+		linked := h.spotify.Linked()
+		if len(linked) == 0 {
+			return text("Nobody has linked Spotify yet. Use `!spotify link <user>`.")
+		}
+		return text("Spotify linked for: " + strings.Join(linked, ", ") + "\nLink another with `!spotify link <user>`, remove one with `!spotify unlink <user>`.")
 	}
 }
 

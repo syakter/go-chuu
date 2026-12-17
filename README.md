@@ -125,6 +125,30 @@ Differences from Last.fm:
 - Fan lookups (`!artist`, `!t`, album fans), `!disco` and `!dt` search each user's all-time top
   1,000 artists, albums or tracks. Anything outside someone's top 1,000 counts as 0.
 
+### Live now playing from Spotify (optional)
+
+ListenBrainz only knows what someone is playing once its Spotify import catches up, which can take
+hours. With a Spotify app configured, `!np` asks Spotify directly for everyone who has linked their
+account, and falls back to ListenBrainz for everyone else.
+
+1. Create an app at https://developer.spotify.com/dashboard (the owner needs Spotify Premium). Add
+   the redirect URI `http://127.0.0.1:8888/callback` and select the Web API.
+2. Under **User Management**, add each person who will link, with the email address on their Spotify
+   account. Personal apps allow the owner plus up to 5 other users.
+3. Add the app's credentials to the server's `.env` and restart the bot:
+   ```
+   SPOTIFY_CLIENT_ID=...
+   SPOTIFY_CLIENT_SECRET=...
+   # SPOTIFY_REDIRECT_URI=http://127.0.0.1:8888/callback  (must match the dashboard)
+   ```
+4. Each person runs `!spotify link <user>`, opens the sign-in link and approves. Their browser then
+   goes to a `http://127.0.0.1:8888/callback?code=...` page that won't load; they copy that address
+   and send `!spotify <address>` within 15 minutes. The code in it works once and only together with
+   the app's secret.
+
+Refresh tokens are kept in `spotify-tokens.json` next to the binary (mode 0600). `!spotify` lists
+who's linked; `!spotify unlink <user>` removes one.
+
 ### AI Configuration (Ollama)
 
 AI features are optional and require a running [Ollama](https://ollama.com) instance accessible from the bot's server.
@@ -158,6 +182,7 @@ At startup the bot logs whether Ollama is reachable and which model is loaded.
 | Command | Description |
 |---------|-------------|
 | `!np` | Show what everyone is currently playing |
+| `!spotify link <user>` | Link a Spotify account so `!np` is live for that user (needs the Spotify setup above) |
 | `!leaderboard` | Weekly scrobble leaderboard |
 | `!kga [period]` | Group's top albums in a period |
 | `!kgt [period]` | Group's top tracks in a period |
