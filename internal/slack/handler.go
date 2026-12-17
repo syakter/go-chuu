@@ -336,8 +336,8 @@ func (h *Handler) handleNowPlayingCommand(ctx context.Context) *types.BotRespons
 	}
 }
 
-// formatNowPlaying is !np's reply: who's playing what right now, then everyone's last listen and
-// how long ago it was (which also shows how far behind ListenBrainz's import is).
+// formatNowPlaying is !np's reply: who's playing what right now, then everyone else's last listen
+// and how long ago it was (which also shows how far behind ListenBrainz's import is).
 func formatNowPlaying(nowPlaying map[string]string, last []types.LastPlayed, now time.Time) string {
 	if len(nowPlaying) == 0 && len(last) == 0 {
 		return "Nobody is listening to anything right now! 🎵"
@@ -356,9 +356,20 @@ func formatNowPlaying(nowPlaying map[string]string, last []types.LastPlayed, now
 			fmt.Fprintf(&b, "• %s: %s\n", user, nowPlaying[user])
 		}
 	}
-	if len(last) > 0 {
+	// Last played lists only the users who aren't playing anything now.
+	playing := make(map[string]bool, len(nowPlaying))
+	for user := range nowPlaying {
+		playing[strings.ToLower(user)] = true
+	}
+	var idle []types.LastPlayed
+	for _, l := range last {
+		if !playing[strings.ToLower(l.Username)] {
+			idle = append(idle, l)
+		}
+	}
+	if len(idle) > 0 {
 		b.WriteString("\n*Last played:*\n")
-		for _, l := range last {
+		for _, l := range idle {
 			fmt.Fprintf(&b, "• %s: %s (%s)\n", l.Username, l.Track, timeAgo(now.Sub(l.At)))
 		}
 	}
