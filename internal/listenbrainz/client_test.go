@@ -188,6 +188,25 @@ func TestGetNowPlaying(t *testing.T) {
 	}
 }
 
+func TestGetLastPlayed_MostRecentFirst(t *testing.T) {
+	c, _, _ := newTestClient(t, []string{"alice", "bob", "carol"}, map[string]http.HandlerFunc{
+		"/1/user/alice/listens": jsonHandler(listensPayload(listen("Mastodon", "Oblivion", "", testNow.Add(-2*time.Hour)))),
+		"/1/user/bob/listens":   jsonHandler(listensPayload(listen("Björk", "Jóga", "", testNow.Add(-35*time.Minute)))),
+		"/1/user/carol/listens": func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) },
+	})
+	got, err := c.GetLastPlayed(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []types.LastPlayed{
+		{Username: "bob", Track: "Björk - Jóga", At: time.Unix(testNow.Add(-35*time.Minute).Unix(), 0)},
+		{Username: "alice", Track: "Mastodon - Oblivion", At: time.Unix(testNow.Add(-2*time.Hour).Unix(), 0)},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+}
+
 func TestTopAlbums_CalendarPeriodUsesStatsRange(t *testing.T) {
 	c, fake, _ := newTestClient(t, []string{"alice"}, map[string]http.HandlerFunc{
 		"/1/stats/user/alice/releases": jsonHandler(map[string]any{"payload": map[string]any{

@@ -1,0 +1,29 @@
+package slack
+
+import (
+	"testing"
+	"time"
+
+	"github.com/syakter/go-chuu/internal/types"
+)
+
+func TestFormatLastPlayed(t *testing.T) {
+	now := time.Date(2026, 12, 17, 9, 33, 0, 0, time.UTC)
+	got := formatLastPlayed([]types.LastPlayed{
+		{Username: "odesmut", Track: "Shibu - TAUBA", At: now.Add(-35 * time.Minute)},
+		{Username: "Homiealmaya", Track: "Random Axe - Random Call", At: now.Add(-106 * time.Minute)},
+		{Username: "flyestshit", Track: "El Gran Combo - Brujeria", At: now.Add(-30 * time.Hour)},
+		{Username: "colbster411", Track: "Thr33 - Neva Have I", At: now.Add(-80 * time.Hour)},
+	}, now)
+	want := "Nobody is listening right now. Last played:\n" +
+		"• odesmut: Shibu - TAUBA (35 min ago)\n" +
+		"• Homiealmaya: Random Axe - Random Call (1h 46m ago)\n" +
+		"• flyestshit: El Gran Combo - Brujeria (1 day ago)\n" +
+		"• colbster411: Thr33 - Neva Have I (3 days ago)\n"
+	if got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+	if s := timeAgo(20 * time.Second); s != "just now" {
+		t.Errorf("timeAgo(20s) = %q", s)
+	}
+}

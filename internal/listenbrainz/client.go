@@ -521,6 +521,38 @@ func (c *Client) GetNowPlaying(ctx context.Context) (map[string]string, error) {
 	return nowPlaying, nil
 }
 
+// GetLastPlayed returns every user's most recent listen, most recent first.
+func (c *Client) GetLastPlayed(ctx context.Context) ([]types.LastPlayed, error) {
+	var out []types.LastPlayed
+	var mu sync.Mutex
+	err := c.eachUser(ctx, "", "last played", func(user string) error {
+		p, err := c.api.Listens(ctx, user, 1, 0)
+		if errors.Is(err, ErrNoData) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if len(p.Listens) == 0 {
+			return nil
+		}
+		l := p.Listens[0]
+		mu.Lock()
+		out = append(out, types.LastPlayed{
+			Username: user,
+			Track:    l.TrackMetadata.ArtistName + " - " + l.TrackMetadata.TrackName,
+			At:       time.Unix(l.ListenedAt, 0),
+		})
+		mu.Unlock()
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].At.After(out[j].At) })
+	return out, nil
+}
+
 // GetUserRecentTracks returns a user's last limit listens as "Artist - Track".
 func (c *Client) GetUserRecentTracks(ctx context.Context, username string, limit int) ([]string, error) {
 	limit = max(1, min(limit, MaxListensCount))

@@ -7,6 +7,13 @@ import (
 )
 
 // User statistics types
+// LastPlayed is a user's most recent listen and when it was played.
+type LastPlayed struct {
+	Username string
+	Track    string // "Artist - Track"
+	At       time.Time
+}
+
 type UserCount struct {
 	Username  string `json:"username"`
 	Playcount int    `json:"playcount"`
