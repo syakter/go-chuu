@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -297,8 +298,10 @@ func (h *Handler) handleChartCommand(ctx context.Context, cmd *types.Command) *t
 
 // handleNowPlayingCommand processes now playing commands
 func (h *Handler) handleNowPlayingCommand(ctx context.Context) *types.BotResponse {
-	// Spotify is live, so it's asked alongside the provider and wins where both answer.
+	// Ask Spotify (live, wins where both answer), the provider's "playing now" and everyone's
+	// last listen at the same time.
 	var live map[string]string
+	var last []types.LastPlayed
 	var wg sync.WaitGroup
 	if h.spotify != nil {
 		wg.Add(1)
@@ -307,35 +310,59 @@ func (h *Handler) handleNowPlayingCommand(ctx context.Context) *types.BotRespons
 			live = h.spotify.NowPlaying(ctx, h.config.Users)
 		}()
 	}
+	if lp, ok := h.provider.(music.LastPlayedProvider); ok {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			var err error
+			if last, err = lp.GetLastPlayed(ctx); err != nil {
+				h.logger.Warn("Failed to get last played tracks", "error", err)
+			}
+		}()
+	}
 	nowPlaying, err := h.provider.GetNowPlaying(ctx)
 	wg.Wait()
-	if err != nil && len(live) == 0 {
+	if err != nil && len(live) == 0 && len(last) == 0 {
 		h.logger.Error("Failed to get now playing", "error", err)
 		return &types.BotResponse{
 			Type:  types.ResponseTypeError,
 			Error: errors.GetUserFriendlyMessage(err),
 		}
 	}
-	nowPlaying = mergeNowPlaying(nowPlaying, live)
-
-	if len(nowPlaying) == 0 {
-		return &types.BotResponse{
-			Type:    types.ResponseTypeText,
-			Content: h.nobodyPlaying(ctx),
-		}
-	}
-
-	var content strings.Builder
-	content.WriteString("What everyone is listening to right now:\n\n")
-
-	for user, track := range nowPlaying {
-		content.WriteString(fmt.Sprintf("%s is listening to %s\n", user, track))
-	}
 
 	return &types.BotResponse{
 		Type:    types.ResponseTypeText,
-		Content: content.String(),
+		Content: formatNowPlaying(mergeNowPlaying(nowPlaying, live), last, time.Now()),
 	}
+}
+
+// formatNowPlaying is !np's reply: who's playing what right now, then everyone's last listen and
+// how long ago it was (which also shows how far behind ListenBrainz's import is).
+func formatNowPlaying(nowPlaying map[string]string, last []types.LastPlayed, now time.Time) string {
+	if len(nowPlaying) == 0 && len(last) == 0 {
+		return "Nobody is listening to anything right now! 🎵"
+	}
+	var b strings.Builder
+	if len(nowPlaying) == 0 {
+		b.WriteString("Nobody is listening right now.\n")
+	} else {
+		users := make([]string, 0, len(nowPlaying))
+		for user := range nowPlaying {
+			users = append(users, user)
+		}
+		sort.Slice(users, func(i, j int) bool { return strings.ToLower(users[i]) < strings.ToLower(users[j]) })
+		b.WriteString("*Listening now:*\n")
+		for _, user := range users {
+			fmt.Fprintf(&b, "• %s: %s\n", user, nowPlaying[user])
+		}
+	}
+	if len(last) > 0 {
+		b.WriteString("\n*Last played:*\n")
+		for _, l := range last {
+			fmt.Fprintf(&b, "• %s: %s (%s)\n", l.Username, l.Track, timeAgo(now.Sub(l.At)))
+		}
+	}
+	return b.String()
 }
 
 // mergeNowPlaying overlays Spotify's live answers on the provider's, matching usernames
@@ -410,34 +437,6 @@ func (h *Handler) handleSpotifyCommand(ctx context.Context, cmd *types.Command) 
 		}
 		return text("Spotify linked for: " + strings.Join(linked, ", ") + "\nLink another with `!spotify link <user>`, remove one with `!spotify unlink <user>`.")
 	}
-}
-
-// nobodyPlaying is !np's reply when nobody is playing anything. Where the provider's "playing
-// now" can lag behind (ListenBrainz's Spotify import), it adds everyone's last listen and how
-// long ago it was, which also shows how far behind the import is.
-func (h *Handler) nobodyPlaying(ctx context.Context) string {
-	const nobody = "Nobody is listening to anything right now! 🎵"
-	lp, ok := h.provider.(music.LastPlayedProvider)
-	if !ok {
-		return nobody
-	}
-	last, err := lp.GetLastPlayed(ctx)
-	if err != nil || len(last) == 0 {
-		if err != nil {
-			h.logger.Warn("Failed to get last played tracks", "error", err)
-		}
-		return nobody
-	}
-	return formatLastPlayed(last, time.Now())
-}
-
-func formatLastPlayed(last []types.LastPlayed, now time.Time) string {
-	var b strings.Builder
-	b.WriteString("Nobody is listening right now. Last played:\n")
-	for _, l := range last {
-		fmt.Fprintf(&b, "• %s: %s (%s)\n", l.Username, l.Track, timeAgo(now.Sub(l.At)))
-	}
-	return b.String()
 }
 
 // timeAgo formats how long ago something happened: "just now", "35 min ago", "1h 46m ago",
