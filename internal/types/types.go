@@ -101,6 +101,7 @@ const (
 	CommandRecap          CommandType = "recap"
 	CommandAffinity       CommandType = "affinity"
 	CommandLogs           CommandType = "logs"
+	CommandSpotify        CommandType = "spotify"
 	CommandUnknown        CommandType = "unknown"
 )
 
@@ -114,6 +115,8 @@ type Command struct {
 	Track     string      `json:"track,omitempty"`
 	Limit     int         `json:"limit,omitempty"`
 	ChartSize int         `json:"chart_size,omitempty"`
+	Action    string      `json:"action,omitempty"` // sub-command, e.g. !spotify link
+	Link      string      `json:"link,omitempty"`   // a pasted address, e.g. for !spotify
 	RawInput  string      `json:"raw_input"`
 }
 

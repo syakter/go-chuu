@@ -31,6 +31,9 @@ func LoadEmbedded() (*Config, error) {
 		RequestTimeout:        getEnvDuration("REQUEST_TIMEOUT", "30s"),
 		MusicProvider:         strings.ToLower(strings.TrimSpace(getEnv("MUSIC_PROVIDER", ProviderLastFM))),
 		ListenBrainzToken:     os.Getenv("LISTENBRAINZ_TOKEN"),
+		SpotifyClientID:       os.Getenv("SPOTIFY_CLIENT_ID"),
+		SpotifyClientSecret:   os.Getenv("SPOTIFY_CLIENT_SECRET"),
+		SpotifyRedirectURI:    getEnv("SPOTIFY_REDIRECT_URI", DefaultSpotifyRedirectURI),
 	}
 
 	if err := config.validateProvider(); err != nil {

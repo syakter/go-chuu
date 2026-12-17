@@ -107,6 +107,10 @@ func (p *Parser) parseCommand(command *types.Command, message string) error {
 	case "!np":
 		command.Type = types.CommandNowPlaying
 
+	case "!spotify":
+		command.Type = types.CommandSpotify
+		return p.parseSpotifyArgs(command, args)
+
 	case "!track":
 		command.Type = types.CommandTopTracks
 		return p.parseUserPeriodArgs(command, args)
@@ -317,6 +321,29 @@ func (p *Parser) parseRecentTracksArgs(command *types.Command, args []string) er
 	return nil
 }
 
+// parseSpotifyArgs handles "!spotify", "!spotify link <user>", "!spotify unlink <user>" and
+// "!spotify <pasted sign-in address>".
+func (p *Parser) parseSpotifyArgs(command *types.Command, args []string) error {
+	if len(args) == 0 {
+		return nil // status
+	}
+	switch action := strings.ToLower(args[0]); action {
+	case "link", "unlink":
+		if len(args) != 2 {
+			return errors.NewValidationError("usage: !spotify " + action + " <user>")
+		}
+		command.Action = action
+		command.User = args[1]
+	default:
+		if !strings.Contains(args[0], "code=") && !strings.Contains(args[0], "error=") {
+			return errors.NewValidationError("usage: !spotify link <user>, then !spotify <the address Spotify sent you to>")
+		}
+		command.Action = "complete"
+		command.Link = args[0]
+	}
+	return nil
+}
+
 // validateCommand validates the parsed command
 func (p *Parser) validateCommand(command *types.Command) error {
 	// Validate user if specified
@@ -374,6 +401,8 @@ func GetHelpText() string {
 
 ` +
 		`!np: Now Playing
+` +
+		`!spotify link <user>: Link <user>'s Spotify so !np shows what they're playing instantly
 ` +
 		`!disco <user> <artist>: Top albums by <artist> for <user>
 ` +

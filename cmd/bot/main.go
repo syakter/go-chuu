@@ -22,6 +22,7 @@ import (
 	"github.com/syakter/go-chuu/internal/music"
 	"github.com/syakter/go-chuu/internal/ollama"
 	"github.com/syakter/go-chuu/internal/slack"
+	"github.com/syakter/go-chuu/internal/spotify"
 )
 
 func main() {
@@ -127,6 +128,17 @@ func run() error {
 
 	// Create Slack handler
 	slackHandler := slack.NewHandler(cfg, provider, chartGen, parser, logger, ollamaClient, logRing)
+
+	// Optional: read linked users' now playing straight from Spotify.
+	if cfg.SpotifyEnabled() {
+		sp := spotify.New(cfg.SpotifyClientID, cfg.SpotifyClientSecret, cfg.SpotifyRedirectURI,
+			filepath.Join(filepath.Dir(envPath), "spotify-tokens.json"), logger)
+		if err := sp.Load(); err != nil {
+			logger.Warn("Couldn't load Spotify tokens", "error", err)
+		}
+		slackHandler.SetSpotify(sp)
+		logger.Info("Spotify now playing enabled", "linked", len(sp.Linked()))
+	}
 
 	// Setup graceful shutdown
 	ctx, cancel := context.WithCancel(context.Background())

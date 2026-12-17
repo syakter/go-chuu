@@ -546,3 +546,36 @@ func TestParseLogs(t *testing.T) {
 		}
 	}
 }
+
+func TestParser_Spotify(t *testing.T) {
+	p := NewParser([]string{"odesmut"})
+	cases := []struct {
+		in, action, user, link string
+		wantErr                bool
+	}{
+		{in: "<@U1> !spotify"},
+		{in: "<@U1> !spotify link odesmut", action: "link", user: "odesmut"},
+		{in: "<@U1> !spotify unlink odesmut", action: "unlink", user: "odesmut"},
+		{in: "<@U1> !spotify link nobody", wantErr: true},
+		{in: "<@U1> !spotify link", wantErr: true},
+		{in: "<@U1> !spotify <http://127.0.0.1:8888/callback?code=AbC&amp;state=x>", action: "complete",
+			link: "<http://127.0.0.1:8888/callback?code=AbC&amp;state=x>"},
+		{in: "<@U1> !spotify hello", wantErr: true},
+	}
+	for _, tc := range cases {
+		cmd, err := p.Parse(tc.in)
+		if tc.wantErr {
+			if err == nil {
+				t.Errorf("%q: want an error", tc.in)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("%q: %v", tc.in, err)
+			continue
+		}
+		if cmd.Type != types.CommandSpotify || cmd.Action != tc.action || cmd.User != tc.user || cmd.Link != tc.link {
+			t.Errorf("%q: got %+v", tc.in, cmd)
+		}
+	}
+}
