@@ -300,7 +300,7 @@ func (h *Handler) handleNowPlayingCommand(ctx context.Context) *types.BotRespons
 	if len(nowPlaying) == 0 {
 		return &types.BotResponse{
 			Type:    types.ResponseTypeText,
-			Content: "Nobody is listening to anything right now! 🎵",
+			Content: h.nobodyPlaying(ctx),
 		}
 	}
 
@@ -314,6 +314,51 @@ func (h *Handler) handleNowPlayingCommand(ctx context.Context) *types.BotRespons
 	return &types.BotResponse{
 		Type:    types.ResponseTypeText,
 		Content: content.String(),
+	}
+}
+
+// nobodyPlaying is !np's reply when nobody is playing anything. Where the provider's "playing
+// now" can lag behind (ListenBrainz's Spotify import), it adds everyone's last listen and how
+// long ago it was, which also shows how far behind the import is.
+func (h *Handler) nobodyPlaying(ctx context.Context) string {
+	const nobody = "Nobody is listening to anything right now! 🎵"
+	lp, ok := h.provider.(music.LastPlayedProvider)
+	if !ok {
+		return nobody
+	}
+	last, err := lp.GetLastPlayed(ctx)
+	if err != nil || len(last) == 0 {
+		if err != nil {
+			h.logger.Warn("Failed to get last played tracks", "error", err)
+		}
+		return nobody
+	}
+	return formatLastPlayed(last, time.Now())
+}
+
+func formatLastPlayed(last []types.LastPlayed, now time.Time) string {
+	var b strings.Builder
+	b.WriteString("Nobody is listening right now. Last played:\n")
+	for _, l := range last {
+		fmt.Fprintf(&b, "• %s: %s (%s)\n", l.Username, l.Track, timeAgo(now.Sub(l.At)))
+	}
+	return b.String()
+}
+
+// timeAgo formats how long ago something happened: "just now", "35 min ago", "1h 46m ago",
+// "3 days ago".
+func timeAgo(d time.Duration) string {
+	switch {
+	case d < time.Minute:
+		return "just now"
+	case d < time.Hour:
+		return fmt.Sprintf("%d min ago", int(d/time.Minute))
+	case d < 24*time.Hour:
+		return fmt.Sprintf("%dh %dm ago", int(d/time.Hour), int(d%time.Hour/time.Minute))
+	case d < 48*time.Hour:
+		return "1 day ago"
+	default:
+		return fmt.Sprintf("%d days ago", int(d/(24*time.Hour)))
 	}
 }
 

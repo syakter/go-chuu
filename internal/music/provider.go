@@ -36,3 +36,11 @@ type Provider interface {
 	GetAffinity(ctx context.Context, username, period string) ([]types.AffinityScore, error)
 	FetchGroupRecapData(ctx context.Context, period string) (*types.GroupRecapData, error)
 }
+
+// LastPlayedProvider is implemented by providers whose "playing now" can lag (ListenBrainz's
+// Spotify import), so !np can show each user's latest listen when nobody appears to be playing.
+type LastPlayedProvider interface {
+	// GetLastPlayed returns each user's most recent listen, most recent first. Users without
+	// listens are left out.
+	GetLastPlayed(ctx context.Context) ([]types.LastPlayed, error)
+}
