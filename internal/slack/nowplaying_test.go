@@ -1,6 +1,7 @@
 package slack
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -21,10 +22,20 @@ func TestFormatNowPlaying(t *testing.T) {
 		"• flyestshit: El Gran Combo - Brujeria (1 day ago)\n" +
 		"• colbster411: Thr33 - Neva Have I (3 days ago)\n"
 
-	got := formatNowPlaying(map[string]string{"odesmut": "Mach-Hommy - Folk", "colbster411": "Thr33 - Again"}, last, now)
-	want := "*Listening now:*\n• colbster411: Thr33 - Again\n• odesmut: Mach-Hommy - Folk\n" + lastText
+	// Users playing now are left out of last played, matching case-insensitively.
+	got := formatNowPlaying(map[string]string{"Odesmut": "Mach-Hommy - Folk", "colbster411": "Thr33 - Again"}, last, now)
+	want := "*Listening now:*\n• colbster411: Thr33 - Again\n• Odesmut: Mach-Hommy - Folk\n" +
+		"\n*Last played:*\n" +
+		"• Homiealmaya: Random Axe - Random Call (1h 46m ago)\n" +
+		"• flyestshit: El Gran Combo - Brujeria (1 day ago)\n"
 	if got != want {
 		t.Errorf("live and last:\ngot:\n%s\nwant:\n%s", got, want)
+	}
+
+	// Everyone playing: no last played section.
+	everyone := map[string]string{"odesmut": "a", "Homiealmaya": "b", "flyestshit": "c", "colbster411": "d"}
+	if got := formatNowPlaying(everyone, last, now); strings.Contains(got, "Last played") {
+		t.Errorf("everyone playing but got a last played section:\n%s", got)
 	}
 
 	if got, want := formatNowPlaying(nil, last, now), "Nobody is listening right now.\n"+lastText; got != want {
